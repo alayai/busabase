@@ -95,15 +95,29 @@ export const resolveGithubSource = async (repoUrl: string): Promise<ParsedGithub
  */
 const serverGithubToken = (): string | undefined => process.env.GITHUB_TOKEN || undefined;
 
-/** Fetch + extract a package's files, with both guards applied to every request. */
+/**
+ * Fetch + extract a package's files.
+ *
+ * A whole repository still comes through {@link guardedFetch} (host allowlist
+ * and the DNS check on every request). A template URL names one subdirectory of
+ * a shared catalog; that path is a partial git checkout made only after the
+ * clone URL itself has passed the same two checks. Downloading the catalog
+ * zipball, or one API call per file, is what makes the preview spin until the
+ * proxy or the anonymous rate limit gives up.
+ */
 export const fetchPackageFiles = async (
   repoUrl: string,
 ): Promise<{ source: ParsedGithubUrl; files: Map<string, Buffer> }> => {
-  await resolveGithubSource(repoUrl);
+  const source = await resolveGithubSource(repoUrl);
+  if (source.subdir) {
+    await assertUrlIsFetchable(
+      `https://github.com/${encodeURIComponent(source.owner)}/${encodeURIComponent(source.repo)}`,
+    );
+  }
   try {
     return await fetchGithubPackageFiles(repoUrl, {
       githubToken: serverGithubToken(),
-      fetcher: guardedFetch,
+      fetcher: source.subdir ? undefined : guardedFetch,
     });
   } catch (error) {
     if (error instanceof ORPCError) throw error;

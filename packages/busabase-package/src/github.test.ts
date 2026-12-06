@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   downloadGithubZip,
   extractZip,
+  fetchGithubPackageFiles,
   GITHUB_ALLOWED_HOSTS,
   normalizeArchivePath,
   parseGithubUrl,
@@ -242,5 +243,60 @@ describe("downloadGithubZip", () => {
     for (const url of urls) {
       expect(GITHUB_ALLOWED_HOSTS).toContain(new URL(url).hostname);
     }
+  });
+});
+
+describe("fetchGithubPackageFiles subdirectory", () => {
+  it("downloads only the addressed subdirectory from the git tree, not the repo zip", async () => {
+    const urls: string[] = [];
+    const fetcher = async (input: RequestInfo | URL) => {
+      const url = String(input);
+      urls.push(url);
+      if (url.includes("/git/trees/")) {
+        return new Response(
+          JSON.stringify({
+            truncated: false,
+            tree: [
+              { path: "templates/b2b-crm/README.md", type: "blob", sha: "aaa", size: 5 },
+              { path: "templates/b2b-crm/data/rows.csv", type: "blob", sha: "bbb", size: 3 },
+              { path: "templates/other/README.md", type: "blob", sha: "ccc", size: 9 },
+              { path: "templates/b2b-crm", type: "tree", sha: "ddd" },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (url.endsWith("/aaa")) return new Response("hello", { status: 200 });
+      if (url.endsWith("/bbb")) return new Response("csv", { status: 200 });
+      return new Response("nope", { status: 500 });
+    };
+    const { files } = await fetchGithubPackageFiles(
+      "https://github.com/busabase/templates/tree/main/templates/b2b-crm",
+      { fetcher: fetcher as typeof fetch },
+    );
+    expect(urls.some((url) => url.includes("codeload.github.com"))).toBe(false);
+    expect(urls[0]).toBe(
+      "https://api.github.com/repos/busabase/templates/git/trees/main?recursive=1",
+    );
+    expect(files.get("README.md")?.toString()).toBe("hello");
+    expect(files.get("data/rows.csv")?.toString()).toBe("csv");
+    expect(files.size).toBe(2);
+  });
+
+  it("refuses a missing subdirectory before downloading any file", async () => {
+    const urls: string[] = [];
+    const fetcher = async (input: RequestInfo | URL) => {
+      urls.push(String(input));
+      return new Response(JSON.stringify({ truncated: false, tree: [] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    };
+    await expect(
+      fetchGithubPackageFiles("https://github.com/acme/pkg/tree/main/missing", {
+        fetcher: fetcher as typeof fetch,
+      }),
+    ).rejects.toThrow(/was not found/);
+    expect(urls).toHaveLength(1);
   });
 });

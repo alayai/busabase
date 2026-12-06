@@ -15,6 +15,11 @@
  * 3. **Extraction is to memory with the caps applied first**, so an oversized or
  *    zip-bomb archive never reaches the disk.
  */
+import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, relative, sep } from "node:path";
 import { Uint8ArrayReader, ZipReader } from "@zip.js/zip.js";
 import {
   PACKAGE_MAX_FILE_BYTES,
@@ -266,12 +271,336 @@ export const extractZip = async (
 const formatBytes = (bytes: number): string =>
   bytes >= 1024 * 1024 ? `${Math.round(bytes / (1024 * 1024))}MB` : `${Math.round(bytes / 1024)}KB`;
 
+const githubApiHeaders = (token: string | undefined, accept: string): Record<string, string> => ({
+  Accept: accept,
+  "User-Agent": "busabase",
+  "X-GitHub-Api-Version": "2022-11-28",
+  ...(token ? { Authorization: `Bearer ${token}` } : {}),
+});
+
+interface GithubTreeBlob {
+  path?: string;
+  type?: string;
+  sha?: string;
+  size?: number;
+}
+
+/**
+ * Download one subdirectory through the GitHub API instead of the whole repo zip.
+ *
+ * A template lives in a shared catalog repo. `codeload`'s zipball is the entire
+ * repository — hundreds of megabytes once screenshots for every template are
+ * included — and the installer then throws almost all of it away. On a slow or
+ * proxied link that download sits with no progress until the connection dies.
+ * The git tree lists the subdirectory in one request; each file is then a small
+ * blob on the same allowlisted API host.
+ */
+const downloadGithubDirectory = async (
+  source: ParsedGithubUrl & { subdir: string },
+  options: GithubDownloadOptions,
+): Promise<Map<string, Buffer>> => {
+  const fetcher = options.fetcher ?? fetch;
+  const { owner, repo, ref, subdir } = source;
+  const slug = `${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
+  const label = `${owner}/${repo}${ref ? `@${ref}` : ""}`;
+  const treeRef = ref ? encodeRefPath(ref) : "HEAD";
+  const treeUrl = `https://api.github.com/repos/${slug}/git/trees/${treeRef}?recursive=1`;
+  assertAllowedUrl(treeUrl);
+  const treeResponse = await fetcher(treeUrl, {
+    headers: githubApiHeaders(options.githubToken, "application/vnd.github+json"),
+  });
+  if (treeResponse.status === 403 || treeResponse.status === 429) {
+    throw new Error(
+      `GitHub rate-limited the package listing for ${label} (HTTP ${treeResponse.status}). Set GITHUB_TOKEN to raise the limit, then try again.`,
+    );
+  }
+  if (!treeResponse.ok) {
+    throw new Error(
+      `GitHub repo or ref not found: ${label} (HTTP ${treeResponse.status}). Check the URL, and that the branch/tag exists.`,
+    );
+  }
+  const body = (await treeResponse.json()) as { truncated?: boolean; tree?: GithubTreeBlob[] };
+  if (body.truncated) {
+    throw new Error(
+      `GitHub could not list every file in ${label}. The repository tree is truncated, so "${subdir}" cannot be downloaded on its own.`,
+    );
+  }
+  const prefix = `${normalizeArchivePath(subdir)}/`;
+  const blobs = (body.tree ?? []).filter(
+    (entry): entry is GithubTreeBlob & { path: string; sha: string } =>
+      entry.type === "blob" &&
+      typeof entry.path === "string" &&
+      typeof entry.sha === "string" &&
+      (entry.path === prefix.slice(0, -1) || entry.path.startsWith(prefix)),
+  );
+  if (blobs.length === 0) {
+    throw new Error(`Package subdirectory "${subdir}" was not found in ${label}.`);
+  }
+  if (blobs.length > PACKAGE_MAX_FILE_COUNT) {
+    throw new Error(
+      `Package has ${blobs.length} files, above the ${PACKAGE_MAX_FILE_COUNT}-file limit. Nothing was installed.`,
+    );
+  }
+  let declaredBytes = 0;
+  for (const blob of blobs) {
+    const size = blob.size ?? 0;
+    const relativePath = blob.path.startsWith(prefix) ? blob.path.slice(prefix.length) : blob.path;
+    if (size > PACKAGE_MAX_FILE_BYTES) {
+      throw new Error(
+        `File "${relativePath}" is ${formatBytes(size)}, above the ${formatBytes(PACKAGE_MAX_FILE_BYTES)} per-file limit. Nothing was installed.`,
+      );
+    }
+    declaredBytes += size;
+    if (declaredBytes > PACKAGE_MAX_TOTAL_BYTES) {
+      throw new Error(
+        `Package unpacks to more than the ${formatBytes(PACKAGE_MAX_TOTAL_BYTES)} total limit. Nothing was installed.`,
+      );
+    }
+  }
+
+  const files = new Map<string, Buffer>();
+  let downloadedBytes = 0;
+  const limit = 8;
+  let cursor = 0;
+  const worker = async () => {
+    while (cursor < blobs.length) {
+      const blob = blobs[cursor];
+      cursor += 1;
+      const relativePath = normalizeArchivePath(
+        blob.path.startsWith(prefix) ? blob.path.slice(prefix.length) : blob.path,
+      );
+      const blobUrl = `https://api.github.com/repos/${slug}/git/blobs/${blob.sha}`;
+      assertAllowedUrl(blobUrl);
+      const response = await fetcher(blobUrl, {
+        headers: githubApiHeaders(options.githubToken, "application/vnd.github.raw"),
+        signal: AbortSignal.timeout(60_000),
+      });
+      if (response.status === 403 || response.status === 429) {
+        throw new Error(
+          `GitHub rate-limited the package download for ${label} (HTTP ${response.status}). Set GITHUB_TOKEN to raise the limit, then try again.`,
+        );
+      }
+      if (!response.ok) {
+        throw new Error(
+          `Failed to download "${relativePath}" from ${label} (HTTP ${response.status}).`,
+        );
+      }
+      const contentType = response.headers.get("content-type") ?? "";
+      const bytes = contentType.includes("json")
+        ? Buffer.from(
+            String(((await response.json()) as { content?: string }).content ?? "").replaceAll(
+              "\n",
+              "",
+            ),
+            "base64",
+          )
+        : Buffer.from(await response.arrayBuffer());
+      if (bytes.length > PACKAGE_MAX_FILE_BYTES) {
+        throw new Error(
+          `File "${relativePath}" is ${formatBytes(bytes.length)}, above the ${formatBytes(PACKAGE_MAX_FILE_BYTES)} per-file limit. Nothing was installed.`,
+        );
+      }
+      downloadedBytes += bytes.length;
+      if (downloadedBytes > PACKAGE_MAX_TOTAL_BYTES) {
+        throw new Error(
+          `Package unpacks to more than the ${formatBytes(PACKAGE_MAX_TOTAL_BYTES)} total limit. Nothing was installed.`,
+        );
+      }
+      files.set(relativePath, bytes);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, blobs.length) }, () => worker()));
+  return files;
+};
+
+const proxyFromEnv = (): string | undefined =>
+  process.env.https_proxy ||
+  process.env.HTTPS_PROXY ||
+  process.env.http_proxy ||
+  process.env.HTTP_PROXY ||
+  undefined;
+
+const redactSecret = (text: string, token: string | undefined): string =>
+  token && token.length > 0 ? text.split(token).join("***") : text;
+
+/**
+ * Run git and keep only the tail of stderr. A stale `http.proxy` in the user's
+ * gitconfig is ignored: the empty config file plus `-c http.proxy` makes git
+ * use the same proxy the rest of the process already uses.
+ */
+const runGit = async (
+  args: string[],
+  options: { cwd?: string; token?: string; configFile: string },
+): Promise<void> => {
+  const proxy = proxyFromEnv();
+  const configArgs = [
+    "-c",
+    "safe.directory=*",
+    ...(proxy ? ["-c", `http.proxy=${proxy}`, "-c", `https.proxy=${proxy}`] : []),
+    ...(options.token
+      ? ["-c", `http.extraheader=Authorization: Bearer ${options.token}`]
+      : []),
+  ];
+  await new Promise<void>((resolve, reject) => {
+    const child = spawn("git", [...configArgs, ...args], {
+      cwd: options.cwd,
+      windowsHide: true,
+      env: {
+        ...process.env,
+        GIT_CONFIG_NOSYSTEM: "1",
+        GIT_CONFIG_GLOBAL: options.configFile,
+        GIT_CONFIG_SYSTEM: options.configFile,
+        GIT_TERMINAL_PROMPT: "0",
+        GCM_INTERACTIVE: "Never",
+      },
+    });
+    let stderr = "";
+    let settled = false;
+    const fail = (error: Error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(error);
+    };
+    const timer = setTimeout(() => {
+      child.kill();
+      fail(new Error("Timed out while downloading the package directory from GitHub."));
+    }, 120_000);
+    child.stderr?.on("data", (chunk: Buffer) => {
+      stderr += chunk.toString();
+      if (stderr.length > 4_000) stderr = stderr.slice(-4_000);
+    });
+    child.on("error", (error: NodeJS.ErrnoException) => {
+      fail(
+        error.code === "ENOENT"
+          ? new Error("git is not installed, so this package directory could not be downloaded.")
+          : error,
+      );
+    });
+    child.on("close", (code) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (code === 0) {
+        resolve();
+        return;
+      }
+      const detail = redactSecret(stderr.trim(), options.token);
+      reject(new Error(detail || `git exited with code ${code}.`));
+    });
+  });
+};
+
+/**
+ * Check out only the package subdirectory.
+ *
+ * The shared template catalog is one repository. Its zipball is the whole
+ * catalog (hundreds of megabytes) and the unauthenticated API allows only 60
+ * file reads an hour, which a single template can exhaust. A partial clone
+ * fetches the directory's own files and leaves the rest of the catalog behind.
+ */
+const downloadGithubDirectoryWithGit = async (
+  source: ParsedGithubUrl & { subdir: string },
+  options: GithubDownloadOptions,
+): Promise<Map<string, Buffer>> => {
+  const { owner, repo, ref, subdir } = source;
+  if (options.githubToken && /[\r\n]/.test(options.githubToken)) {
+    throw new Error("GITHUB_TOKEN is invalid.");
+  }
+  const label = `${owner}/${repo}${ref ? `@${ref}` : ""}`;
+  const root = join(tmpdir(), `busabase-gh-${randomBytes(8).toString("hex")}`);
+  const configFile = join(root, "gitconfig");
+  const repoDir = join(root, "repo");
+  await mkdir(root, { recursive: true });
+  try {
+    await writeFile(configFile, "");
+    const cloneUrl = `https://github.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}.git`;
+    assertAllowedUrl(cloneUrl);
+    await runGit(
+      [
+        "clone",
+        "--depth",
+        "1",
+        "--filter=blob:none",
+        "--sparse",
+        ...(ref ? ["--branch", ref] : []),
+        cloneUrl,
+        repoDir,
+      ],
+      { token: options.githubToken, configFile },
+    );
+    await runGit(["sparse-checkout", "set", "--", subdir], {
+      cwd: repoDir,
+      token: options.githubToken,
+      configFile,
+    });
+    return await readCheckedDirectory(join(repoDir, ...subdir.split("/")), label, subdir);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+};
+
+const readCheckedDirectory = async (
+  directory: string,
+  label: string,
+  subdir: string,
+): Promise<Map<string, Buffer>> => {
+  let entries: import("node:fs").Dirent[];
+  try {
+    entries = await readdir(directory, { recursive: true, withFileTypes: true });
+  } catch {
+    throw new Error(`Package subdirectory "${subdir}" was not found in ${label}.`);
+  }
+  const files = new Map<string, Buffer>();
+  let totalBytes = 0;
+  for (const entry of entries) {
+    if (!entry.isFile()) {
+      if (entry.isSymbolicLink()) {
+        throw new Error(
+          `Package subdirectory "${subdir}" contains a symlink, which cannot be installed.`,
+        );
+      }
+      continue;
+    }
+    const parent = entry.parentPath;
+    const relativePath = normalizeArchivePath(
+      relative(directory, join(parent, entry.name)).split(sep).join("/"),
+    );
+    const bytes = await readFile(join(parent, entry.name));
+    if (bytes.length > PACKAGE_MAX_FILE_BYTES) {
+      throw new Error(
+        `File "${relativePath}" is ${formatBytes(bytes.length)}, above the ${formatBytes(PACKAGE_MAX_FILE_BYTES)} per-file limit. Nothing was installed.`,
+      );
+    }
+    totalBytes += bytes.length;
+    if (files.size + 1 > PACKAGE_MAX_FILE_COUNT || totalBytes > PACKAGE_MAX_TOTAL_BYTES) {
+      throw new Error(
+        `Package unpacks past the ${formatBytes(PACKAGE_MAX_TOTAL_BYTES)} / ${PACKAGE_MAX_FILE_COUNT}-file limit. Nothing was installed.`,
+      );
+    }
+    files.set(relativePath, bytes);
+  }
+  if (files.size === 0) {
+    throw new Error(`Package subdirectory "${subdir}" was not found in ${label}.`);
+  }
+  return files;
+};
+
 /** Parse, fetch, and extract in one step — the `install` command's entry point. */
 export const fetchGithubPackageFiles = async (
   repoUrl: string,
   options: GithubDownloadOptions = {},
 ): Promise<{ source: ParsedGithubUrl; files: Map<string, Buffer> }> => {
   const source = parseGithubUrl(repoUrl);
+  if (source.subdir) {
+    // A caller-supplied fetcher (tests, and the guarded whole-repo path) keeps
+    // the HTTP implementation. The real installer omits it and checks out only
+    // the subdirectory, which is what a template URL addresses.
+    const files = options.fetcher
+      ? await downloadGithubDirectory({ ...source, subdir: source.subdir }, options)
+      : await downloadGithubDirectoryWithGit({ ...source, subdir: source.subdir }, options);
+    return { source, files };
+  }
   const zipBuffer = await downloadGithubZip(source, options);
   const files = await extractZip(zipBuffer, { subdir: source.subdir });
   return { source, files };
