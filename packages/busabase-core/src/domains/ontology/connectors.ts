@@ -1,0 +1,391 @@
+import "server-only";
+import { createHash } from "node:crypto";
+import { and, eq, isNull } from "drizzle-orm";
+import { z } from "zod";
+import { getContextSpaceId } from "../../context";
+import { getDb } from "../../db";
+import { busabaseNodes as nodes } from "../../db/schema";
+import { assertNodeVisible } from "../../logic/node-acl";
+import { getDoc } from "../doc/handlers";
+import {
+  type Evidence,
+  type Segment,
+  type SourceConfig,
+  sourceInput,
+  type Template,
+} from "./knowledge";
+import { canonical } from "./model";
+import type { ontSources } from "./schema";
+
+export const hash = (value: unknown) =>
+  createHash("sha256")
+    .update(typeof value === "string" ? value : canonical(value))
+    .digest("hex");
+export type SourceRow = typeof ontSources.$inferSelect;
+export class SourceError extends Error {
+  constructor(public readonly code: string) {
+    super(code);
+  }
+}
+export const unavailable = (code: string): never => {
+  throw new SourceError(code);
+};
+export const message = (e: unknown) => (e instanceof SourceError ? e.code : "SOURCE_UNAVAILABLE");
+const profile = z
+  .object({
+    id: z.string().regex(/^[a-z0-9_-]{1,60}$/i),
+    kind: z.enum(["weknora", "auto", "postgres"]),
+    endpoint: z.string().optional(),
+    credentialRef: z.string().regex(/^ONTOLOGY_SOURCE_[A-Z0-9_]+$/),
+    scopes: z.array(z.string().min(1).max(128)).min(1).max(50),
+    tenant: z.string().max(100).default(""),
+    timeout: z.number().int().min(500).max(30000).default(7000),
+  })
+  .strict();
+export type Profile = z.infer<typeof profile>;
+export function profiles() {
+  const config = process.env.ONTOLOGY_CONNECTIONS;
+  if (!config) return [];
+  try {
+    const rows = z.array(profile).max(20).parse(JSON.parse(config));
+    if (new Set(rows.map((x) => x.id)).size !== rows.length) unavailable("BAD_CONFIGURATION");
+    return rows;
+  } catch {
+    return unavailable("BAD_CONFIGURATION");
+  }
+}
+export function registry() {
+  return profiles().map(({ id, kind, scopes, credentialRef }) => ({
+    id,
+    kind,
+    scopes,
+    configured: !!process.env[credentialRef],
+  }));
+}
+export function resolveProfile(c: Exclude<SourceConfig, { kind: "doc" }>) {
+  const scope = c.kind === "weknora" ? c.kb : c.kind === "auto" ? c.database : c.schema;
+  const p = profiles().find(
+    (x) => x.id === c.profile && x.kind === c.kind && x.scopes.includes(scope),
+  );
+  if (!p || !process.env[p.credentialRef]) return unavailable("SCOPE_DENIED");
+  return p;
+}
+export function signature(c: SourceConfig) {
+  if (c.kind === "doc") return hash(c);
+  const p = resolveProfile(c);
+  const identity = c.kind === "postgres" ? new URL(process.env[p.credentialRef]!) : null;
+  return hash([
+    c,
+    p.tenant,
+    p.credentialRef,
+    p.endpoint,
+    identity?.host,
+    identity?.pathname,
+    identity?.username,
+  ]);
+}
+export function configured(s: SourceRow) {
+  if (s.disabled) return unavailable("SOURCE_DISABLED");
+  const c = sourceInput.parse(s.config);
+  if (signature(c) !== s.config.signature) return unavailable("SCOPE_DENIED");
+  return c;
+}
+const safeId = z.string().regex(/^[\p{L}\p{N}_:-][\p{L}\p{N}_.:-]{0,127}$/u);
+const enc = (x: string) => encodeURIComponent(safeId.parse(x));
+async function http(p: Profile, path: string, body?: object) {
+  const key = process.env[p.credentialRef];
+  if (!p.endpoint || !key) return unavailable("SCOPE_DENIED");
+  const u = new URL(p.endpoint);
+  if (
+    u.username ||
+    u.password ||
+    u.search ||
+    u.hash ||
+    !(
+      u.protocol === "https:" ||
+      (u.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(u.hostname))
+    )
+  )
+    return unavailable("BAD_CONFIGURATION");
+  u.pathname = u.pathname.replace(/\/$/, "") + path.split("?")[0];
+  u.search = path.split("?")[1] ?? "";
+  try {
+    const r = await fetch(u, {
+      redirect: "error",
+      cache: "no-store",
+      method: body ? "POST" : "GET",
+      headers: { "X-API-Key": key, "Content-Type": "application/json" },
+      body: body ? JSON.stringify(body) : undefined,
+      signal: AbortSignal.timeout(p.timeout),
+    });
+    if (!r.ok) {
+      await r.body?.cancel();
+      return unavailable(
+        [401, 403, 404].includes(r.status)
+          ? "SCOPE_DENIED"
+          : r.status === 409
+            ? "GRAPH_DISABLED"
+            : r.status === 503
+              ? "SERVICE_UNAVAILABLE"
+              : "HTTP_" + r.status,
+      );
+    }
+    const reader = r.body?.getReader();
+    if (!reader) return unavailable("BAD_CONTRACT");
+    let total = 0;
+    const buffers: Uint8Array[] = [];
+    while (true) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      total += chunk.value.byteLength;
+      if (total > 2_000_000) {
+        await reader.cancel();
+        return unavailable("TOO_LARGE");
+      }
+      buffers.push(chunk.value);
+    }
+    return Buffer.concat(buffers).toString("utf8");
+  } catch (e) {
+    if (e instanceof SourceError) throw e;
+    return unavailable("SOURCE_UNAVAILABLE");
+  }
+}
+export async function remoteModel(c: Extract<SourceConfig, { kind: "auto" }>) {
+  const p = resolveProfile(c);
+  if (!c.database.trim()) return unavailable("SCOPE_DENIED");
+  const status = await http(p, "/api/semantic-compilation/status");
+  let state: Record<string, unknown>;
+  try {
+    state = JSON.parse(status);
+  } catch {
+    return unavailable("BAD_CONTRACT");
+  }
+  if (!state || typeof state.running !== "boolean" || typeof state.calculated !== "boolean")
+    return unavailable("BAD_CONTRACT");
+  if (state.running === true || state.in_progress === true || state.status === "running")
+    return unavailable("COMPILING");
+  return http(p, "/api/model/export", { databases: [c.database], format: "auto_ontology" });
+}
+async function wk(c: Extract<SourceConfig, { kind: "weknora" }>, path: string, body?: object) {
+  const response = await http(resolveProfile(c), "/api/v1" + path, body);
+  try {
+    return z
+      .object({ success: z.literal(true), data: z.unknown(), total: z.number().optional() })
+      .parse(JSON.parse(response));
+  } catch {
+    return unavailable("BAD_CONTRACT");
+  }
+}
+const ref = z.object({ id: safeId, knowledge_id: safeId });
+const graph = z.object({
+  knowledge_base_id: safeId,
+  entities: z.array(z.object({ id: safeId, name: z.string(), knowledge_id: safeId })),
+  relationships: z.array(
+    z.object({
+      source_id: safeId,
+      target_id: safeId,
+      type: z.string(),
+      source_chunk_ids: z.array(safeId),
+    }),
+  ),
+  source_chunks: z.array(ref.extend({ content_truncated: z.boolean().optional() })),
+  meta: z.object({ truncated: z.boolean() }),
+});
+const chunk = ref.extend({
+  knowledge_base_id: safeId,
+  content: z.string().min(1).max(180000),
+  is_enabled: z.boolean().optional(),
+  tenant_id: z.union([z.string(), z.number()]).optional(),
+  start_at: z.number().optional(),
+  content_revision: z.number().optional(),
+});
+type We = Extract<SourceConfig, { kind: "weknora" }>;
+export async function readSegment(
+  s: SourceRow,
+  locator: { document: string; chunk: string },
+): Promise<Segment> {
+  const c = configured(s);
+  if (c.kind === "doc") {
+    if (c.doc !== locator.document || locator.chunk !== c.doc) return unavailable("SCOPE_DENIED");
+    const db = await getDb();
+    await assertNodeVisible(c.doc);
+    const [n] = await db
+      .select({ id: nodes.id })
+      .from(nodes)
+      .where(
+        and(
+          eq(nodes.spaceId, getContextSpaceId()),
+          eq(nodes.id, c.doc),
+          eq(nodes.type, "doc"),
+          isNull(nodes.archivedAt),
+          isNull(nodes.deletedAt),
+        ),
+      );
+    if (!n) return unavailable("SCOPE_DENIED");
+    const doc = await getDoc(n.id);
+    if (doc.node.id !== c.doc || !doc.body || doc.body.length > 180000)
+      return unavailable("BAD_DOCUMENT");
+    return {
+      ...locator,
+      text: doc.body,
+      method: "doc",
+      truncated: false,
+      revision: hash(doc.body),
+    };
+  }
+  if (c.kind !== "weknora") return unavailable("BAD_SOURCE");
+  const data = chunk.safeParse((await wk(c, "/chunks/by-id/" + enc(locator.chunk))).data);
+  if (!data.success) return unavailable("BAD_CONTRACT");
+  const x = data.data,
+    tenant = resolveProfile(c).tenant;
+  if (
+    x.knowledge_base_id !== c.kb ||
+    x.knowledge_id !== locator.document ||
+    x.id !== locator.chunk ||
+    x.is_enabled !== true ||
+    (tenant && tenant !== String(x.tenant_id))
+  )
+    return unavailable("SCOPE_DENIED");
+  return {
+    ...locator,
+    offset: x.start_at,
+    text: x.content,
+    method: "chunk",
+    truncated: false,
+    revision: String(x.content_revision ?? 0),
+  };
+}
+export async function probeKnowledge(c: We) {
+  const data = z
+    .object({
+      id: safeId,
+      tenant_id: z.union([z.string(), z.number()]).optional(),
+      indexing_strategy: z.object({ graph_enabled: z.boolean().optional() }).optional(),
+    })
+    .safeParse((await wk(c, "/knowledge-bases/" + enc(c.kb))).data);
+  if (!data.success) return unavailable("BAD_CONTRACT");
+  const p = resolveProfile(c);
+  if (data.data.id !== c.kb || (p.tenant && p.tenant !== String(data.data.tenant_id)))
+    return unavailable("SCOPE_DENIED");
+  return data.data.indexing_strategy?.graph_enabled;
+}
+export async function locate(s: SourceRow, t: Template, guard: () => Promise<void>) {
+  const c = configured(s);
+  type Target = {
+    document: string;
+    chunk: string;
+    method: string;
+    truncated: boolean;
+    hints?: Segment["hints"];
+  };
+  const targets: Target[] = [];
+  const warnings: string[] = [];
+  if (c.kind === "doc")
+    return {
+      targets: [{ document: c.doc, chunk: c.doc, method: "doc", truncated: false }] as Target[],
+      warnings,
+    };
+  if (c.kind !== "weknora") return unavailable("BAD_SOURCE");
+  const root = "/knowledge-bases/" + enc(c.kb);
+  await guard();
+  await probeKnowledge(c);
+  if (t.documents.length) {
+    for (const doc of new Set(t.documents)) {
+      for (let page = 1; page <= 10; page++) {
+        await guard();
+        const reply = await wk(c, "/chunks/" + enc(doc) + "?page=" + page + "&page_size=20");
+        const items = z.array(ref.extend({ knowledge_base_id: safeId })).safeParse(reply.data);
+        if (!items.success) return unavailable("BAD_CONTRACT");
+        for (const x of items.data) {
+          if (x.knowledge_base_id !== c.kb || x.knowledge_id !== doc)
+            return unavailable("SCOPE_DENIED");
+          targets.push({ document: doc, chunk: x.id, method: "document", truncated: false });
+        }
+        if (targets.length >= 40 || page === 10) {
+          warnings.push("TRUNCATED");
+          break;
+        }
+        if (!items.data.length || page * 20 >= (reply.total ?? Infinity) || items.data.length < 20)
+          break;
+      }
+      if (targets.length >= 40) break;
+    }
+  } else {
+    if (!t.query) return unavailable("QUERY_REQUIRED");
+    try {
+      await guard();
+      const result = graph.safeParse(
+        (
+          await wk(c, root + "/graph-search", {
+            query: t.query,
+            max_nodes: 40,
+            max_relations: 80,
+            max_source_chunks: 20,
+          })
+        ).data,
+      );
+      if (!result.success) return unavailable("BAD_CONTRACT");
+      const g = result.data;
+      if (g.knowledge_base_id !== c.kb) return unavailable("SCOPE_DENIED");
+      if (g.meta.truncated) warnings.push("TRUNCATED");
+      for (const x of g.source_chunks) {
+        const hints = g.relationships
+          .filter((r) => r.source_chunk_ids.includes(x.id))
+          .flatMap((r) => {
+            const from = g.entities.find(
+                (v) => v.id === r.source_id && v.knowledge_id === x.knowledge_id,
+              ),
+              to = g.entities.find(
+                (v) => v.id === r.target_id && v.knowledge_id === x.knowledge_id,
+              );
+            return from && to ? [{ from: from.name, to: to.name, verb: r.type }] : [];
+          });
+        targets.push({
+          document: x.knowledge_id,
+          chunk: x.id,
+          method: "graph",
+          truncated: !!x.content_truncated || g.meta.truncated,
+          hints,
+        });
+      }
+      if (!targets.length) warnings.push("NO_GRAPH_HITS");
+    } catch (e) {
+      if (
+        !(e instanceof SourceError) ||
+        !["GRAPH_DISABLED", "SERVICE_UNAVAILABLE"].includes(e.code)
+      )
+        throw e;
+      warnings.push(e.code);
+    }
+    if (!targets.length) {
+      await guard();
+      await probeKnowledge(c);
+      const data = z
+        .array(ref)
+        .safeParse(
+          (await wk(c, root + "/hybrid-search", { query_text: t.query, match_count: 10 })).data,
+        );
+      if (!data.success) return unavailable("BAD_CONTRACT");
+      for (const x of data.data)
+        targets.push({ document: x.knowledge_id, chunk: x.id, method: "hybrid", truncated: false });
+    }
+  }
+  return {
+    targets: [...new Map(targets.map((x) => [x.chunk, x])).values()].slice(0, 40),
+    warnings,
+  };
+}
+export function evidenceText(part: Segment, e: Evidence) {
+  if (
+    hash(part.text) !== e.hash ||
+    part.revision !== e.revision ||
+    e.end > part.text.length ||
+    e.start < 0 ||
+    e.start >= e.end
+  )
+    return unavailable("EVIDENCE_CHANGED");
+  return part.text.slice(e.start, e.end);
+}
+export async function verifyEvidence(s: SourceRow, e: Evidence) {
+  return evidenceText(await readSegment(s, e), e);
+}

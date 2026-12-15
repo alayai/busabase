@@ -1,0 +1,192 @@
+{
+  "format": "new-ontology/v1",
+  "namespace": "md8b9f6cd",
+  "version": 1,
+  "scope": [
+    "machines",
+    "tickets",
+    "tech"
+  ],
+  "exportedAt": "2026-12-15T02:14:07.093Z",
+  "digest": "beb1d348316f8ecb5968d5acc2b5c0b301ec3ca5dbd4c7ed97929a33e92db14d",
+  "model": {
+    "measures": [
+      {
+        "id": "rate",
+        "label": "关闭率",
+        "concept": "tickets",
+        "field": "ticket",
+        "fn": "ratio",
+        "numerator": {
+          "field": "state",
+          "value": "已关闭",
+          "op": "eq"
+        },
+        "timeField": "opened",
+        "steward": "维保",
+        "aliases": "完结率",
+        "unit": "%"
+      }
+    ],
+    "concepts": [
+      {
+        "id": "machines",
+        "label": "设备",
+        "description": "",
+        "aliases": "",
+        "abstract": false,
+        "parent": "",
+        "props": [
+          {
+            "id": "plant",
+            "label": "厂区",
+            "kind": "text",
+            "required": true,
+            "key": true,
+            "unique": false,
+            "unit": "",
+            "choices": [],
+            "initial": ""
+          },
+          {
+            "id": "serial",
+            "label": "设备编号",
+            "kind": "text",
+            "required": true,
+            "key": true,
+            "unique": false,
+            "unit": "",
+            "choices": [],
+            "initial": ""
+          },
+          {
+            "id": "name",
+            "label": "名称",
+            "kind": "text",
+            "required": false,
+            "key": false,
+            "unique": false,
+            "unit": "",
+            "choices": [],
+            "initial": ""
+          }
+        ],
+        "base": "",
+        "mapping": {},
+        "strict": false
+      },
+      {
+        "id": "tickets",
+        "label": "工单",
+        "description": "",
+        "aliases": "",
+        "abstract": false,
+        "parent": "",
+        "props": [
+          {
+            "id": "ticket",
+            "label": "工单编号",
+            "kind": "text",
+            "required": true,
+            "key": true,
+            "unique": false,
+            "unit": "",
+            "choices": [],
+            "initial": ""
+          },
+          {
+            "id": "state",
+            "label": "工单状态",
+            "kind": "text",
+            "required": false,
+            "key": false,
+            "unique": false,
+            "unit": "",
+            "choices": [],
+            "initial": ""
+          },
+          {
+            "id": "opened",
+            "label": "登记日期",
+            "kind": "date",
+            "required": false,
+            "key": false,
+            "unique": false,
+            "unit": "",
+            "choices": [],
+            "initial": ""
+          }
+        ],
+        "base": "",
+        "mapping": {},
+        "strict": false
+      },
+      {
+        "id": "tech",
+        "label": "技术员",
+        "description": "",
+        "aliases": "",
+        "abstract": false,
+        "parent": "",
+        "props": [
+          {
+            "id": "worker",
+            "label": "人员编号",
+            "kind": "text",
+            "required": true,
+            "key": true,
+            "unique": false,
+            "unit": "",
+            "choices": [],
+            "initial": ""
+          }
+        ],
+        "base": "",
+        "mapping": {},
+        "strict": false
+      }
+    ],
+    "relations": [
+      {
+        "id": "machine",
+        "label": "报修设备",
+        "from": "tickets",
+        "to": "machines",
+        "inverse": "维修工单",
+        "min": 0,
+        "many": false,
+        "oneToOne": false,
+        "self": false
+      },
+      {
+        "id": "assignee",
+        "label": "处理人",
+        "from": "tickets",
+        "to": "tech",
+        "inverse": "经办工单",
+        "min": 0,
+        "many": false,
+        "oneToOne": false,
+        "self": false
+      }
+    ]
+  },
+  "bindings": [
+    {
+      "concept": "machines",
+      "status": "unbound"
+    },
+    {
+      "concept": "tickets",
+      "status": "unbound"
+    },
+    {
+      "concept": "tech",
+      "status": "unbound"
+    }
+  ],
+  "omissions": {
+    "attachments": 0,
+    "relations": 0
+  }
+}

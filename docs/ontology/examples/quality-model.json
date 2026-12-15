@@ -1,0 +1,102 @@
+{
+  "format": "new-ontology/v1",
+  "namespace": "mcc9bb780",
+  "version": 1,
+  "scope": [
+    "material",
+    "issue"
+  ],
+  "exportedAt": "2026-12-15T01:49:45.060Z",
+  "digest": "85ec8f8e718a967a2397bb0d7e88c8ee5f15027da826b81f0926df5ffc508067",
+  "model": {
+    "measures": [],
+    "concepts": [
+      {
+        "id": "material",
+        "label": "物料",
+        "description": "",
+        "aliases": "",
+        "abstract": false,
+        "parent": "",
+        "props": [
+          {
+            "id": "code",
+            "label": "编号",
+            "kind": "text",
+            "required": true,
+            "key": true,
+            "unique": false,
+            "unit": "",
+            "choices": [],
+            "initial": ""
+          },
+          {
+            "id": "label",
+            "label": "名称",
+            "kind": "text",
+            "required": false,
+            "key": false,
+            "unique": false,
+            "unit": "",
+            "choices": [],
+            "initial": ""
+          }
+        ],
+        "base": "",
+        "mapping": {},
+        "strict": false
+      },
+      {
+        "id": "issue",
+        "label": "质量问题",
+        "description": "",
+        "aliases": "",
+        "abstract": false,
+        "parent": "",
+        "props": [
+          {
+            "id": "issue_no",
+            "label": "问题编号",
+            "kind": "text",
+            "required": true,
+            "key": true,
+            "unique": false,
+            "unit": "",
+            "choices": [],
+            "initial": ""
+          }
+        ],
+        "base": "",
+        "mapping": {},
+        "strict": false
+      }
+    ],
+    "relations": [
+      {
+        "id": "involves",
+        "label": "涉及",
+        "from": "material",
+        "to": "issue",
+        "inverse": "影响",
+        "min": 0,
+        "many": true,
+        "oneToOne": false,
+        "self": false
+      }
+    ]
+  },
+  "bindings": [
+    {
+      "concept": "material",
+      "status": "unbound"
+    },
+    {
+      "concept": "issue",
+      "status": "unbound"
+    }
+  ],
+  "omissions": {
+    "attachments": 0,
+    "relations": 0
+  }
+}

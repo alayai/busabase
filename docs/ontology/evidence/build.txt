@@ -1,0 +1,23 @@
+﻿▲ Next.js 16.4.5 (Turbopack)
+✓ Running next.config.mjs took 20ms
+  Creating an optimized production build ...
+✓ Compiled successfully in 2.4s
+  Running TypeScript ...
+  Finished TypeScript in 1176ms ...
+  Collecting page data using 3 workers ...
+  Generating static pages using 3 workers (0/12) ...
+  Generating static pages using 3 workers (3/12) 
+  Generating static pages using 3 workers (6/12) 
+  Generating static pages using 3 workers (9/12) 
+✓ Generating static pages using 3 workers (12/12) in 118ms
+powershell.exe : Turbopack build encountered 4 warnings:
+./packages/busabase-core/src/domains/agents/logic/agent-catalog.ts:542:11
+Warning: Dynamic filesystem access causes tracing of the whole project
+./packages/busabase-core/src/domains/agents/logic/agent-catalog.ts:270:35
+Warning: Dynamic filesystem access causes tracing of the whole project
+./packages/busabase-core/src/domains/assets/logic/text-cache.ts:81:19
+Warning: Dynamic filesystem access causes tracing of the whole project
+├ ƒ /api/ontology
+├ ƒ /ontology
+./packages/busabase-core/src/domains/assets/logic/text-cache.ts:355:19
+Warning: Dynamic filesystem access causes tracing of the whole project

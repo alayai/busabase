@@ -1,0 +1,166 @@
+.on-integrations {
+  overflow-wrap: anywhere;
+}
+.on-integrations header {
+  margin-bottom: 18px;
+}
+.oi-grid {
+  display: grid;
+  grid-template-columns: minmax(240px, 29%) minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+.oi-grid > div,
+.oi-grid aside {
+  min-width: 0;
+}
+.oi-grid .on-line {
+  flex-wrap: wrap;
+  margin: 8px 0;
+}
+.on-app .oi-grid .on-line select {
+  flex: 1;
+  min-width: 120px;
+}
+.oi-source {
+  padding: 16px 0 6px;
+  border-top: 1px solid var(--line);
+  margin-top: 14px;
+}
+.oi-grid details {
+  margin: 12px 0;
+}
+.oi-grid details summary {
+  color: var(--accent);
+  font-size: 13px;
+}
+.oi-message,
+.oi-alert,
+.oi-quote {
+  background: var(--tint);
+  border-radius: 6px;
+  padding: 10px 14px;
+  margin: 8px 0;
+}
+.oi-alert {
+  background: #fff0e2;
+  color: #89420d;
+}
+.oi-quote {
+  white-space: pre-wrap;
+  background: #f3f6f8;
+  max-height: 240px;
+  overflow: auto;
+}
+.oi-quote mark {
+  background: #ffe6a6;
+  color: #483412;
+}
+.oi-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  align-items: center;
+  margin: 6px 0;
+}
+.oi-bases,
+.oi-table {
+  max-height: 440px;
+  overflow: auto;
+  margin: 10px 0;
+}
+.on-app .oi-table table {
+  width: 100%;
+  font-size: 13px;
+  border-collapse: collapse;
+}
+.on-app .oi-table :is(th, td) {
+  padding: 7px;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+  min-width: 58px;
+  white-space: normal;
+  max-width: 200px;
+}
+.on-app .oi-table th {
+  background: #edf5f4;
+  position: sticky;
+  top: 0;
+}
+.on-app .oi-table code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 11px;
+}
+.on-integrations :is(h2, h3, strong) {
+  letter-spacing: 0;
+}
+.on-integrations .on-card {
+  border-radius: 8px;
+  box-shadow: none;
+}
+.on-app .oi-compare td:nth-child(2) {
+  min-width: 108px;
+}
+.on-app .oi-compare td:nth-child(5) {
+  min-width: 128px;
+}
+@media (max-width: 800px) {
+  .oi-grid > div {
+    grid-row: 1;
+  }
+  .on-app .oi-compare table,
+  .on-app .oi-compare tbody {
+    display: block;
+  }
+  .on-app .oi-compare thead {
+    display: none;
+  }
+  .on-app .oi-compare tr {
+    display: grid;
+    grid-template-columns: 32px minmax(0, 1fr);
+    border-bottom: 1px solid var(--line);
+    padding: 8px 0;
+  }
+  .on-app .oi-compare td {
+    border: 0;
+    max-width: none;
+    min-width: 0;
+    grid-column: 2;
+    padding: 4px;
+  }
+  .on-app .oi-compare tr td:first-child {
+    grid-column: 1;
+    grid-row: 1;
+    min-width: 0;
+  }
+  .on-app .oi-compare td:nth-child(3)::before {
+    content: "上次采纳　";
+    color: var(--muted);
+  }
+  .on-app .oi-compare td:nth-child(4)::before {
+    content: "当前草稿　";
+    color: var(--muted);
+  }
+  .on-app .oi-compare td:nth-child(5)::before {
+    content: "来源　";
+    color: var(--muted);
+  }
+  .on-app .oi-compare td:last-child {
+    display: flex;
+    gap: 14px;
+  }
+  .on-app .oi-compare td details,
+  .on-app .oi-compare td .on-check {
+    margin: 2px 0;
+  }
+}
+@media (max-width: 800px) {
+  .oi-grid,
+  .oi-pair {
+    grid-template-columns: 1fr;
+  }
+  .on-integrations {
+    padding: 16px;
+  }
+}

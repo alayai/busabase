@@ -480,12 +480,8 @@ const seedNodeChangeRequestIfMissing = async (input: SeedNodeChangeRequestInput)
 };
 
 const ensureDefaultStorageUrl = () => {
-  // `/api/storage` is the route pair that actually serves and receives local
-  // files in every build (apps/busabase/src/app/api/storage/[...key] for reads,
-  // /api/storage/upload for writes) — unlike `/api/dev/*`, which 404s in
-  // production. Launchers (CLI / desktop / Docker) set STORAGE_URL explicitly;
-  // this is only the last-resort fallback for a bare dev process.
-  process.env.STORAGE_URL ??= `local://${process.cwd()}/.data/busabase-storage?base_url=/api/storage&upload_url=/api/storage/upload`;
+  if (process.env.NODE_ENV === "test") return;
+  if (!process.env.STORAGE_URL?.startsWith("s3://")) throw new Error("RustFS S3 URL required");
 };
 
 const DOCS_FOLDER_NODE_ID = "nod_docs";

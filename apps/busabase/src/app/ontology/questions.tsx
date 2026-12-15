@@ -1,0 +1,813 @@
+"use client";
+import { type Filter, type Metric, type Model, propsOf, uid } from "busabase-core/ontology/model";
+import { type Answer, formula, type Intent, reference } from "busabase-core/ontology/query";
+import {
+  ArrowRight,
+  BookOpen,
+  Check,
+  FlaskConical,
+  Play,
+  Plus,
+  Search,
+  SlidersHorizontal,
+  Square,
+  Trash2,
+} from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { type Info, request } from "./client";
+import "./questions.css";
+
+type Props = { info: Info; draft: Model; locked: boolean; change: (m: Model) => void };
+type Plan = { trace: string; signature: string; expires: string; version: number; plan: Intent };
+type Reply = Answer & Partial<Plan> & { elapsed?: number; readAt?: string; watermark?: string };
+type Catalog = {
+  metrics: { id: string; label: string; formula: string; certified: boolean; test?: string }[];
+};
+const status = {
+  answered: "已回答",
+  clarify: "需澄清",
+  partial: "部分结果",
+  unanswerable: "无法回答",
+};
+function RuleEditor({ draft: m, change, locked, info }: Props) {
+  const [value, select] = useState(""),
+    [preview, set] = useState<Answer>(),
+    [error, warn] = useState("");
+  const metrics = m.measures ?? [],
+    d = metrics.find((x) => x.id === value) ?? metrics[0];
+  const types = m.concepts.filter((c) => !c.abstract);
+  const c = types.find((x) => x.id === d?.concept),
+    fields = c ? propsOf(m, c) : [];
+  function patch(p: Partial<Metric>) {
+    set(undefined);
+    change({ ...m, measures: metrics.map((x) => (x === d ? { ...x, ...p } : x)) });
+  }
+  const options = fields.map((f) => (
+    <option key={f.id} value={f.id}>
+      {f.label}
+    </option>
+  ));
+  function condition(f: Filter, edit: (p: Filter) => void) {
+    return (
+      <>
+        <select
+          aria-label="条件属性"
+          value={f.field}
+          onChange={(e) => edit({ ...f, field: e.target.value })}
+        >
+          {options}
+        </select>
+        <select
+          aria-label="比较方式"
+          value={f.op}
+          onChange={(e) => edit({ ...f, op: e.target.value as Filter["op"] })}
+        >
+          <option value="eq">等于</option>
+          <option value="ne">不等于</option>
+          <option value="gt">大于</option>
+          <option value="lt">小于</option>
+        </select>
+        <input
+          aria-label="条件值"
+          value={f.value}
+          onChange={(e) => edit({ ...f, value: e.target.value })}
+        />
+      </>
+    );
+  }
+  const directions = m.relations.flatMap((r) => [
+    { value: r.id, label: r.label },
+    { value: "-" + r.id, label: r.inverse + "（反向）" },
+  ]);
+  return (
+    <fieldset className="oq-editor" disabled={locked}>
+      <div className="oq-bar">
+        <h3>指标定义</h3>
+        <select
+          aria-label="编辑指标"
+          value={d?.id ?? ""}
+          onChange={(e) => {
+            select(e.target.value);
+            set(undefined);
+          }}
+        >
+          {metrics.map((x) => (
+            <option key={x.id} value={x.id}>
+              {x.label}
+            </option>
+          ))}
+        </select>
+        <button
+          type="button"
+          className="outline"
+          disabled={!types.length}
+          onClick={() => {
+            const id = uid("metric"),
+              concept = types[0];
+            change({
+              ...m,
+              measures: [
+                ...metrics,
+                {
+                  id,
+                  label: "新指标",
+                  fn: "count",
+                  concept: concept.id,
+                  field: propsOf(m, concept)[0]?.id ?? "field",
+                  unit: "",
+                },
+              ],
+            });
+            select(id);
+            set(undefined);
+          }}
+        >
+          <Plus size={15} />
+          新增指标
+        </button>
+      </div>
+      {d && (
+        <>
+          <div className="oq-form">
+            <label>
+              指标名称
+              <input value={d.label} onChange={(e) => patch({ label: e.target.value })} />
+            </label>
+            <label>
+              业务别名
+              <input value={d.aliases ?? ""} onChange={(e) => patch({ aliases: e.target.value })} />
+            </label>
+            <label>
+              负责人
+              <input value={d.steward ?? ""} onChange={(e) => patch({ steward: e.target.value })} />
+            </label>
+            <label>
+              聚合粒度
+              <select
+                value={d.concept}
+                onChange={(e) => {
+                  const a = types.find((t) => t.id === e.target.value);
+                  if (a)
+                    patch({
+                      concept: a.id,
+                      field: propsOf(m, a)[0]?.id ?? "field",
+                      fn: "count",
+                      numerator: undefined,
+                      filters: [],
+                      currency: undefined,
+                      currencyField: undefined,
+                      timeField: undefined,
+                      scale: 0,
+                    });
+                }}
+              >
+                {types.map((x) => (
+                  <option key={x.id} value={x.id}>
+                    {x.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              聚合方式
+              <select
+                value={d.fn}
+                onChange={(e) => {
+                  const fn = e.target.value as Metric["fn"];
+                  patch({
+                    fn,
+                    numerator: fn === "ratio" ? { field: d.field, op: "eq", value: "" } : undefined,
+                    scale: ["count", "ratio"].includes(fn) ? 0 : d.scale,
+                  });
+                }}
+              >
+                <option value="sum">求和</option>
+                <option value="avg">平均值</option>
+                <option value="count">非空计数</option>
+                <option value="ratio">条件占比</option>
+              </select>
+            </label>
+            <label>
+              字段
+              <select value={d.field} onChange={(e) => patch({ field: e.target.value })}>
+                {options}
+              </select>
+            </label>
+            <label>
+              日期字段
+              <select
+                value={d.timeField ?? ""}
+                onChange={(e) => patch({ timeField: e.target.value || undefined })}
+              >
+                <option value="">不限日期</option>
+                {options}
+              </select>
+            </label>
+            <label>
+              币种字段
+              <select
+                value={d.currencyField ?? ""}
+                onChange={(e) =>
+                  patch({ currencyField: e.target.value || undefined, currency: undefined })
+                }
+              >
+                <option value="">无币种</option>
+                {options}
+              </select>
+            </label>
+            <label>
+              限定币种
+              <input
+                disabled={!d.currencyField}
+                value={d.currency ?? ""}
+                onChange={(e) => patch({ currency: e.target.value })}
+              />
+            </label>
+            <label>
+              显示单位
+              <input value={d.unit} onChange={(e) => patch({ unit: e.target.value })} />
+            </label>
+            <label>
+              原始值小数位
+              <input
+                type="number"
+                min={0}
+                max={6}
+                disabled={["ratio", "count"].includes(d.fn)}
+                value={d.scale ?? 0}
+                onChange={(e) => patch({ scale: Number(e.target.value) })}
+              />
+            </label>
+            <label>
+              业务定义
+              <input
+                value={d.description ?? ""}
+                onChange={(e) => patch({ description: e.target.value })}
+              />
+            </label>
+          </div>
+          {d.fn === "ratio" && (
+            <div className="oq-bar">
+              分子条件
+              {condition(d.numerator ?? { field: d.field, op: "eq", value: "" }, (f) =>
+                patch({ numerator: f }),
+              )}
+            </div>
+          )}
+          {d.filters?.map((f, i) => (
+            <div className="oq-bar" key={String(i) + f.field}>
+              共同条件
+              {condition(f, (next) =>
+                patch({ filters: d.filters?.map((x) => (x === f ? next : x)) }),
+              )}
+              <button
+                type="button"
+                title="移除条件"
+                onClick={() => patch({ filters: d.filters?.filter((x) => x !== f) })}
+              >
+                <Trash2 size={15} />
+              </button>
+            </div>
+          ))}
+          <p>{formula(m, d)}</p>
+          <div className="oq-bar">
+            <button
+              type="button"
+              className="outline"
+              disabled={(d.filters?.length ?? 0) >= 8}
+              onClick={() =>
+                patch({ filters: [...(d.filters ?? []), { field: d.field, op: "eq", value: "" }] })
+              }
+            >
+              <Plus size={15} />
+              筛选条件
+            </button>
+            <button
+              type="button"
+              className="primary"
+              onClick={async () => {
+                warn("");
+                set(undefined);
+                try {
+                  set(
+                    await request<Answer>("metric-preview", {
+                      id: info.model.id,
+                      revision: info.model.revision,
+                      draft: m,
+                      intent: { metric: d.id },
+                    }),
+                  );
+                } catch (e) {
+                  warn((e as Error).message);
+                }
+              }}
+            >
+              <FlaskConical size={15} />
+              草稿试算
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                change({ ...m, measures: metrics.filter((x) => x !== d) });
+                set(undefined);
+              }}
+            >
+              <Trash2 size={15} />
+              移除指标
+            </button>
+          </div>
+          {preview && (
+            <p role="status">
+              试算 · {preview.value ?? preview.message} · {preview.count} 条记录
+            </p>
+          )}
+          {error && <p role="alert">{error}</p>}
+        </>
+      )}
+      <div className="oq-bar">
+        <h3>两跳关系</h3>
+        <button
+          className="outline"
+          type="button"
+          disabled={m.relations.length < 2}
+          onClick={() =>
+            change({
+              ...m,
+              paths: [
+                ...(m.paths ?? []),
+                {
+                  id: uid("path"),
+                  label: "新路径",
+                  first: m.relations[0].id,
+                  second: m.relations[1].id,
+                  reverseFirst: false,
+                  reverseSecond: false,
+                },
+              ],
+            })
+          }
+        >
+          <Plus size={15} />
+          新增路径
+        </button>
+      </div>
+      {m.paths?.map((p) => (
+        <div key={p.id} className="oq-bar">
+          <input
+            aria-label="路径名称"
+            value={p.label}
+            onChange={(e) =>
+              change({
+                ...m,
+                paths: m.paths?.map((x) => (x === p ? { ...p, label: e.target.value } : x)),
+              })
+            }
+          />
+          {(["first", "second"] as const).map((k) => {
+            const direction = k === "first" ? "reverseFirst" : "reverseSecond";
+            return (
+              <select
+                key={k}
+                aria-label={k === "first" ? "第一跳" : "第二跳"}
+                value={(p[direction] ? "-" : "") + p[k]}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  change({
+                    ...m,
+                    paths: m.paths?.map((x) =>
+                      x === p
+                        ? { ...p, [k]: v.replace(/^-/, ""), [direction]: v.startsWith("-") }
+                        : x,
+                    ),
+                  });
+                }}
+              >
+                {directions.map((a) => (
+                  <option key={a.value} value={a.value}>
+                    {a.label}
+                  </option>
+                ))}
+              </select>
+            );
+          })}
+          <button
+            type="button"
+            title="移除路径"
+            onClick={() => change({ ...m, paths: m.paths?.filter((x) => x !== p) })}
+          >
+            <Trash2 size={15} />
+          </button>
+        </div>
+      ))}
+    </fieldset>
+  );
+}
+export function Questions(props: Props) {
+  const { info } = props,
+    { id, active } = info.model,
+    m = info.history.find((x) => x.version === active)?.body;
+  const [edit, toggle] = useState(!m),
+    [question, type] = useState(""),
+    [metric, choose] = useState(""),
+    [root, locate] = useState(""),
+    [month, date] = useState(""),
+    [group, by] = useState(""),
+    [path, via] = useState(""),
+    [evidence, include] = useState(false);
+  const [field, filter] = useState(""),
+    [value, match] = useState(""),
+    [plan, stage] = useState<Plan>(),
+    [answer, show] = useState<Reply>(),
+    [error, warn] = useState(""),
+    [busy, wait] = useState(false);
+  const [catalog, list] = useState<Catalog>(),
+    [expected, expect] = useState(""),
+    [test, note] = useState(""),
+    [quote, read] = useState("");
+  const controller = useRef<AbortController | null>(null);
+  useEffect(() => {
+    if (active)
+      request<Catalog>("query-catalog", { id })
+        .then(list)
+        .catch((e) => warn(e.message));
+    return () => controller.current?.abort();
+  }, [id, active]);
+  const fields = m?.concepts.flatMap((c) =>
+    c.props.map((p) => (
+      <option key={p.id} value={p.id}>
+        {c.label} · {p.label}
+      </option>
+    )),
+  );
+  const clear = () => {
+    stage(undefined);
+    show(undefined);
+    warn("");
+    read("");
+    note("");
+    expect("");
+  };
+  const send = async (action: string, params: object) => {
+    const ac = new AbortController();
+    controller.current = ac;
+    wait(true);
+    warn("");
+    try {
+      return await request<Reply>(action, { id, ...params }, ac.signal);
+    } catch (e) {
+      warn(ac.signal.aborted ? "查询已取消" : (e as Error).message);
+    } finally {
+      wait(false);
+    }
+  };
+  const planQuery = async (selected = root, offset = 0) => {
+    clear();
+    const r = await send("query-plan", {
+      question,
+      intent: {
+        metric: metric || undefined,
+        root: selected || undefined,
+        path: path || undefined,
+        group: group || undefined,
+        month: month || undefined,
+        evidence,
+        filters: field && value ? [{ field, value }] : [],
+        offset,
+      },
+    });
+    if (r?.signature) stage(r as Plan);
+    else show(r);
+  };
+  const run = async () => {
+    if (!plan) return;
+    show(await send("query-execute", { trace: plan.trace, signature: plan.signature }));
+    stage(undefined);
+  };
+  const cert = async () => {
+    try {
+      const result = await request<{ passed: boolean }>("metric-certify", {
+        id,
+        trace: answer?.trace,
+        signature: answer?.signature,
+        expected: Number(expected),
+      });
+      note(result.passed ? "样例认证通过" : "预期值不符，认证未通过");
+      list(await request<Catalog>("query-catalog", { id }));
+    } catch (e) {
+      warn((e as Error).message);
+    }
+  };
+  const metricDef = m?.measures?.find((d) => d.id === answer?.plan?.metric);
+  return (
+    <section className="on-content oq">
+      <div className="oq-bar">
+        <h2>指标与问答</h2>
+        <div className="on-spacer" />
+        <button
+          type="button"
+          disabled={!active || busy}
+          className={!edit ? "active" : ""}
+          onClick={() => toggle(false)}
+        >
+          <Search size={16} />
+          查询 v{active}
+        </button>
+        <button
+          type="button"
+          disabled={busy}
+          className={edit ? "active" : ""}
+          onClick={() => toggle(true)}
+        >
+          <SlidersHorizontal size={16} />
+          编辑草稿
+        </button>
+      </div>
+      {edit ? (
+        <RuleEditor {...props} />
+      ) : (
+        m && (
+          <div className="oq-grid">
+            <div>
+              <fieldset disabled={busy} onChange={clear}>
+                <label>
+                  业务问题
+                  <textarea
+                    rows={2}
+                    maxLength={500}
+                    value={question}
+                    onChange={(e) => type(e.target.value)}
+                  />
+                </label>
+                <div className="oq-form">
+                  <label>
+                    指标
+                    <select value={metric} onChange={(e) => choose(e.target.value)}>
+                      <option value="">自动识别</option>
+                      {m.measures?.map((d) => (
+                        <option key={d.id} value={d.id}>
+                          {d.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    统计月份
+                    <input type="month" value={month} onChange={(e) => date(e.target.value)} />
+                  </label>
+                  <label>
+                    起点实例
+                    <select value={root} onChange={(e) => locate(e.target.value)}>
+                      <option value="">不限</option>
+                      {info.live.rows.map((r) => (
+                        <option key={r.id} value={r.id}>
+                          {reference(m, r).label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    已发布路径
+                    <select value={path} onChange={(e) => via(e.target.value)}>
+                      <option value="">自动</option>
+                      {m.paths?.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    分组字段
+                    <select value={group} onChange={(e) => by(e.target.value)}>
+                      <option value="">不分组</option>
+                      {fields}
+                    </select>
+                  </label>
+                  <label>
+                    筛选属性
+                    <select value={field} onChange={(e) => filter(e.target.value)}>
+                      <option value="">不限</option>
+                      {fields}
+                    </select>
+                  </label>
+                  {field && (
+                    <label>
+                      筛选值
+                      <input value={value} onChange={(e) => match(e.target.value)} />
+                    </label>
+                  )}
+                </div>
+                <div className="oq-bar">
+                  <label className="on-check">
+                    <input
+                      type="checkbox"
+                      checked={evidence}
+                      onChange={(e) => include(e.target.checked)}
+                    />
+                    核验文档证据
+                  </label>
+                  <div className="on-spacer" />
+                  <button
+                    type="button"
+                    className="primary"
+                    disabled={!!field && !value}
+                    onClick={() => planQuery()}
+                  >
+                    <Search size={15} />
+                    生成计划
+                  </button>
+                </div>
+              </fieldset>
+              {plan && (
+                <div className="oq-block">
+                  <h3>只读计划 · v{plan.version}</h3>
+                  <p>
+                    {catalog?.metrics.find((x) => x.id === plan.plan.metric)?.formula ??
+                      "术语与实例查询"}
+                  </p>
+                  <p>
+                    {plan.plan.month}{" "}
+                    {info.live.rows
+                      .filter((r) => r.id === plan.plan.root)
+                      .map((r) => reference(m, r).label)}{" "}
+                    {m.paths?.find((p) => p.id === plan.plan.path)?.label}{" "}
+                    {plan.plan.evidence && "· 回查原文"}
+                  </p>
+                  <small>
+                    有效至 {new Date(plan.expires).toLocaleTimeString()} · {plan.trace}
+                  </small>
+                  <div className="oq-bar">
+                    <button className="primary" type="button" disabled={busy} onClick={run}>
+                      <Play size={15} />
+                      执行计划
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        controller.current?.abort();
+                        stage(undefined);
+                        await request("query-cancel", { id, trace: plan.trace }).catch(
+                          () => undefined,
+                        );
+                        warn("查询已取消");
+                      }}
+                    >
+                      <Square size={14} />
+                      取消
+                    </button>
+                  </div>
+                </div>
+              )}
+              {error && <p role="alert">{error}</p>}
+              {answer && (
+                <div className="oq-block" aria-live="polite">
+                  <span className="on-badge">{status[answer.status]}</span>{" "}
+                  <strong>{answer.message}</strong>
+                  {typeof answer.value === "number" && (
+                    <div className="oq-value">
+                      {metricDef?.fn === "ratio"
+                        ? (answer.value * 100).toFixed(2) + "%"
+                        : answer.value.toLocaleString("zh-CN", {
+                            minimumFractionDigits: metricDef?.scale ?? 0,
+                            maximumFractionDigits: 8,
+                          }) +
+                          " " +
+                          (answer.unit ?? "")}{" "}
+                      <small>
+                        {answer.denominator !== undefined
+                          ? answer.numerator + " / " + answer.denominator
+                          : answer.count + " 条记录"}
+                      </small>
+                    </div>
+                  )}
+                  <p>{answer.formula}</p>
+                  {answer.options?.map((o) => (
+                    <button
+                      key={o.id}
+                      type="button"
+                      onClick={() => {
+                        locate(o.id);
+                        planQuery(o.id);
+                      }}
+                    >
+                      {o.label}
+                      <ArrowRight size={14} />
+                    </button>
+                  ))}
+                  {answer.groups?.map((g) => (
+                    <p key={g.key}>
+                      {g.key} · {g.value ?? "未知"} · {g.count} 条
+                    </p>
+                  ))}
+                  {answer.records?.length ? (
+                    <details open>
+                      <summary>参与记录 · {answer.count}</summary>
+                      {answer.records.map((r) => (
+                        <p key={r.id}>
+                          {r.label}　<small>{r.head}</small>
+                        </p>
+                      ))}
+                    </details>
+                  ) : null}
+                  {(answer.count ?? 0) > (answer.plan?.offset ?? 0) + 100 && (
+                    <button
+                      type="button"
+                      onClick={() => planQuery(root, (answer.plan?.offset ?? 0) + 100)}
+                    >
+                      下一页
+                    </button>
+                  )}
+                  {answer.paths?.length ? (
+                    <details open>
+                      <summary>关系依据</summary>
+                      {answer.paths.map((p) => (
+                        <p key={p.map((x) => x.relation + x.from.id + x.to.id).join("/")}>
+                          {p[0].from.label}
+                          {p.map((x) => " → " + x.via + " → " + x.to.label)}
+                        </p>
+                      ))}
+                    </details>
+                  ) : null}
+                  {answer.truncated && <small>仅展示部分结果</small>}
+                  {answer.citations?.map((x) => (
+                    <div key={x.candidate}>
+                      <button
+                        type="button"
+                        className="outline"
+                        disabled={busy}
+                        onClick={async () => {
+                          read("");
+                          const fresh = await send("query-ask", {
+                            intent: { candidate: x.candidate, evidence: true },
+                          });
+                          const found = fresh?.citations?.find((c) => c.candidate === x.candidate);
+                          if (!found) {
+                            show(undefined);
+                            warn("证据已失效，请重新查询");
+                            return;
+                          }
+                          read(
+                            found.document +
+                              " / " +
+                              found.chunk +
+                              " [" +
+                              found.start +
+                              ", " +
+                              found.end +
+                              ") · " +
+                              found.text,
+                          );
+                        }}
+                      >
+                        <BookOpen size={15} />
+                        {x.claim} {x.conflict ? "· 存在相反证据" : "· 回查原文"}
+                      </button>
+                    </div>
+                  ))}
+                  {quote && <blockquote>{quote}</blockquote>}
+                  {typeof answer.value === "number" && answer.status === "answered" && (
+                    <div className="oq-bar">
+                      <label>
+                        样例预期值{metricDef?.fn === "ratio" ? "（0 至 1）" : ""}
+                        <input
+                          type="number"
+                          value={expected}
+                          onChange={(e) => expect(e.target.value)}
+                        />
+                      </label>
+                      <button type="button" className="outline" disabled={!expected} onClick={cert}>
+                        <Check size={15} />
+                        认证样例
+                      </button>
+                      {test}
+                    </div>
+                  )}
+                  <small>
+                    v{answer.version} · {answer.trace}{" "}
+                    {answer.elapsed !== undefined && " · " + answer.elapsed + " ms"}{" "}
+                    {answer.readAt && new Date(answer.readAt).toLocaleString()}
+                  </small>
+                </div>
+              )}
+            </div>
+            <aside>
+              <h3>已发布指标</h3>
+              {catalog?.metrics.map((x) => (
+                <div key={x.id} className="oq-block">
+                  <strong>{x.label}</strong> <small>{x.certified ? "样例已认证" : "待认证"}</small>
+                  <p>{x.formula}</p>
+                  {x.test && <small>试算 {x.test}</small>}
+                </div>
+              ))}
+              <h3>可用路径</h3>
+              {m.paths?.map((p) => (
+                <p key={p.id}>{p.label}</p>
+              ))}
+              <small>本体 ID · {id}</small>
+            </aside>
+          </div>
+        )
+      )}
+    </section>
+  );
+}

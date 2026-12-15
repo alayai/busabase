@@ -1563,6 +1563,7 @@ export const dashboardZhTW: CoreI18nMessages = {
     sourceUnavailable: "身分資訊不可用",
   },
   operation: {
+    ontologyAssertion: "複核業務事實",
     recordCreate: "建立記錄",
     recordUpdate: "更新記錄",
     recordDelete: "刪除記錄",
@@ -1588,6 +1589,7 @@ export const dashboardZhTW: CoreI18nMessages = {
     docUpdate: "更新文件",
     folderUpdate: "更新資料夾",
     whiteboardDocumentUpdate: "更新白板",
+    ontologyPublish: "發布本體",
     workflowDocumentUpdate: "更新工作流",
     htmlDocumentUpdate: "更新 HTML",
     skillFileCreate: "建立技能檔案",

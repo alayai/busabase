@@ -24,6 +24,7 @@ import type { NodeType as BusabaseNodeType } from "busabase-contract/domains";
 import type { NodeIcon } from "busabase-contract/types";
 export type BusabaseChangeRequestTargetType = "base" | "node";
 
+export * from "../domains/ontology/schema";
 export const busabaseOperationKindEnum = pgEnum("busabase_operation_kind", [
   "record_create",
   "record_update",
@@ -66,6 +67,8 @@ export const busabaseOperationKindEnum = pgEnum("busabase_operation_kind", [
   // "Update document".
   "whiteboard_document_update",
   "workflow_document_update",
+  "ontology_publish",
+  "ontology_assertion_decide",
   "html_document_update",
   "base_add_field",
   "base_delete_field",

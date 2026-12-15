@@ -1,9 +1,9 @@
 import { defineConfig } from "drizzle-kit";
 import { parseDrizzleDbConfig } from "openlib/db";
 
-const { dbCredentials, ...driverConfig } = parseDrizzleDbConfig(
-  process.env.PG_DATABASE_URL ?? "pglite://.data/busabase",
-);
+const url = process.env.PG_DATABASE_URL;
+if (!url || !/^postgres(ql)?:\/\//.test(url)) throw new Error("PostgreSQL URL required");
+const { dbCredentials, ...driverConfig } = parseDrizzleDbConfig(url);
 
 export default defineConfig({
   schema: "./src/db/schema.ts",

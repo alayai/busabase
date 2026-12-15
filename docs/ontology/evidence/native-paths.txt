@@ -1,0 +1,4 @@
+﻿PASS T16 native grid duplicate edit refused, no record changed
+PASS native pre-approval merge denied, reverse update and archive rollback, update CR, stale head and deletion
+PASS unit change invalidates previous review, explicit impact confirmation and withdrawal
+PASS independent fixture recomputation PO1 + PO2 = 150000 minor units, fanout = 250000, closure = 2/3

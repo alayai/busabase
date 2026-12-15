@@ -162,6 +162,8 @@ const refreshNodeContentSearch = async (
 
 import { applyPlaybookAttributionVisibility } from "../domains/playbooks/logic/playbook-attribution";
 import { dispatchWebhookEvent, hasWebhookRuleFor } from "../domains/webhook/logic/dispatch";
+import { mergeOntology, enforceBindings } from "../domains/ontology/merge";
+import {mergeAssertion,verifyAssertion} from "../domains/ontology/assertions";
 import { enqueueWorkflowRunsForRecordEvent } from "../domains/workflow/logic/triggers";
 import { type AclPlan, buildChangeRequestAclSql } from "./acl-list-sql";
 import { insertAuditEvent } from "./audit";
@@ -785,6 +787,7 @@ const mergeNodeDelete = async (ctx: MergeCtx, _item: OperationPO, node: NodePO) 
         // already deleted individually, so a later restore can leave them deleted
         // (mirrors mergeBaseArchive). Restore matches on this batch timestamp.
         .where(and(eq(busabaseRecords.baseId, base.id), eq(busabaseRecords.status, "active")));
+      await enforceBindings(ctx.db, base.id);
       // The base node row is kept (deleting it would cascade-delete the base,
       // which is FK-restricted by commits). Soft-archive it so it leaves the
       // node tree and frees its slug (partial unique index), matching the
@@ -853,6 +856,7 @@ const setBasesArchivedForNodes = async (
         ),
       );
   }
+  for (const baseId of baseIds) await enforceBindings(ctx.db,baseId);
 };
 
 /**
@@ -2460,6 +2464,7 @@ export const reviseOperation = async (
     throw changeRequestNotFound(operation.changeRequestId);
   }
   await assertChangeRequestPermission(changeRequest.id, "changeRequest");
+  if (operation.operation.startsWith("ontology_")) throw changeRequestBadRequest("请撤回后在本体工作台修订");
   // `conflict` is revisable: re-authoring is the escape hatch out of a 3-way
   // merge conflict (the revise re-baselines the op below so the next merge is clean).
   if (
@@ -3088,10 +3093,18 @@ export const reviewChangeRequest = async (
   if (operationKinds.length === 0) {
     throw changeRequestBadRequest(`ChangeRequest has no operations: ${changeRequest.id}`);
   }
+  if (options.automatic && operationKinds.some(op=>op.operation.startsWith("ontology_"))) throw changeRequestBadRequest("Ontology requires explicit review");
   const visibleOperationHeads = Object.fromEntries(
     operationKinds.map((item) => [item.id, item.headCommitId]),
   );
   const timestamp = now();
+  await db.transaction(async (tx) => {
+  const db = tx as unknown as MergeCtx["db"];
+  const [locked] = await db.select().from(busabaseChangeRequests).where(and(
+    eq(busabaseChangeRequests.id,changeRequest.id),
+    eq(busabaseChangeRequests.spaceId,getContextSpaceId())
+  )).for("update");
+  if(!locked||locked.status!==changeRequest.status)throw changeRequestConflict("Review state changed");
   await db
     .insert(busabaseReviews)
     .values({
@@ -3113,7 +3126,7 @@ export const reviewChangeRequest = async (
       },
     });
 
-  await db
+  const [reviewed] = await db
     .update(busabaseChangeRequests)
     .set({
       status:
@@ -3126,7 +3139,9 @@ export const reviewChangeRequest = async (
       reviewedAt: timestamp,
       updatedAt: timestamp,
     })
-    .where(eq(busabaseChangeRequests.id, changeRequest.id));
+    .where(and(eq(busabaseChangeRequests.id, changeRequest.id),inArray(busabaseChangeRequests.status, ["in_review","changes_requested"]))).returning();
+  if(!reviewed)throw changeRequestConflict("Review state changed");
+  });
   await insertAuditEvent(db, {
     action: "change_request.reviewed",
     actorId: CURRENT_USER_ID,
@@ -3171,7 +3186,7 @@ export const AUTO_MERGE_REVIEWER_ID = "system:auto-merge";
 
 /** True when any operation is reviewable content (a record change). */
 const changeRequestHasContentOps = (operations: OperationPO[]): boolean =>
-  operations.some((op) => op.operation.startsWith("record_"));
+  operations.some((op) => op.operation.startsWith("record_") || op.operation.startsWith("ontology_"));
 
 /**
  * Approve `changeRequestId` as the system reviewer and merge it in one step — the
@@ -3662,6 +3677,7 @@ export const closeChangeRequest = async (changeRequestId: string, reason?: strin
   if (!changeRequest) {
     throw changeRequestNotFound(changeRequestId);
   }
+  if (changeRequest.reviewPolicySnapshot.ontology) throw changeRequestBadRequest("请从业务本体工作台撤回或退回");
   const withdrawnBySubmitter = changeRequest.submittedBy === mineActorId();
   // `conflict` is closable too — the author may abandon an unresolvable conflict.
   if (!["in_review", "changes_requested", "approved", "conflict"].includes(changeRequest.status)) {
@@ -4094,7 +4110,7 @@ export const mergeChangeRequest = async (
       } catch {
         // Ignore status update failure — re-throw the original CONFLICT error below.
       }
-    } else if (options.automatic && isUsageLimitError(err)) {
+    } else if (options.automatic && (isUsageLimitError(err) || (err instanceof ORPCError && err.data?.reason === "ontology_constraint"))) {
       // A direct write the plan refused. Nobody is waiting on this Change Request, and
       // leaving it approved would have it land later, after the caller has moved on.
       try {
@@ -4104,6 +4120,7 @@ export const mergeChangeRequest = async (
           .set({ status: "abandoned", updatedAt: now() })
           .where(
             and(
+              eq(busabaseChangeRequests.status,"approved"),
               eq(busabaseChangeRequests.id, changeRequestId),
               eq(busabaseChangeRequests.spaceId, getContextSpaceId()),
             ),
@@ -4166,6 +4183,14 @@ const _mergeChangeRequest = async (
     .where(inArray(busabaseCommits.id, operationHeadCommitIds));
   const headCommitsById = new Map(headCommitRows.map((commit) => [commit.id, commit]));
 
+  // Read remote evidence before opening the local merge transaction.
+  const verified = new Set<string>()
+  for(const op of operationKinds) if(op.operation==="ontology_assertion_decide"){
+    const commit=headCommitsById.get(op.headCommitId)
+    if(options.automatic||!commit||operationKinds.length!==1)throw changeRequestBadRequest("请单独审阅业务事实")
+    await verifyAssertion(db,op,commit)
+    verified.add(op.headCommitId)
+  }
   // --- node-targeted change requests ----------------------------------------
   if (changeRequest.targetType === "node") {
     // A node change request can carry MANY operations (nodes.createChangeRequest),
@@ -4260,6 +4285,12 @@ const _mergeChangeRequest = async (
           // merge handler.
           await mergeRichNodeDocumentUpdate(ctx, item, node, headCommit);
           await refreshNodeContentSearch(ctx.db, node);
+        } else if (item.operation === "ontology_assertion_decide") {
+          if(!verified.has(item.headCommitId)) throw changeRequestBadRequest("证据尚未核验")
+          await mergeAssertion(ctx.db,item,headCommit)
+        } else if (item.operation === "ontology_publish") {
+          if (options.automatic) throw changeRequestBadRequest("Ontology requires explicit review");
+          await mergeOntology(ctx.db, item, headCommit);
         } else if (item.operation === "doc_update") {
           await mergeDocUpdate(ctx, item, node, headCommit);
           await refreshNodeContentSearch(ctx.db, node);
@@ -4697,6 +4728,7 @@ const _mergeChangeRequest = async (
       lookupSourceBaseIds,
       ctx.lookupCreatedReferences,
     );
+    for (const baseId of affectedBaseIds) await enforceBindings(ctx.db, baseId);
     // status/mergedAt were already flipped by the guarded claim UPDATE above;
     // this just fills in the mergeSummary once the loop knows the final ids.
     await tx

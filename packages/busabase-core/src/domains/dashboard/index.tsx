@@ -85,6 +85,7 @@ import { invalidateRecordHistory } from "./helpers/record-history-query";
 import "./components/node-detail-views";
 // Side-effect import: registers Whiteboard, Workflow, and HTML renderers.
 import "../rich-node/components/register";
+import "../ontology/register";
 import { AirAppEngineAvailabilityProvider } from "../airapp/components/engine-availability-context";
 import { AgentIntegrationProvider } from "./agent-integration-context";
 import { NodeActivityView, RecordActivityView } from "./components/activity";

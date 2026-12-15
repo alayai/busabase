@@ -1,0 +1,362 @@
+{
+  "format": "new-ontology/v1",
+  "namespace": "mc9f41751",
+  "version": 1,
+  "scope": [
+    "suppliers",
+    "orders",
+    "lines",
+    "materials",
+    "issues"
+  ],
+  "exportedAt": "2026-12-15T02:14:06.281Z",
+  "digest": "85cbf0c5baf3af1e0118ae25d1207d8ad997de7117129855d4b83655aa77c74f",
+  "model": {
+    "measures": [
+      {
+        "id": "amount",
+        "label": "批准采购金额",
+        "concept": "orders",
+        "field": "minor",
+        "fn": "sum",
+        "filters": [
+          {
+            "field": "status",
+            "value": "approved",
+            "op": "eq"
+          }
+        ],
+        "timeField": "approved",
+        "currencyField": "currency",
+        "currency": "CNY",
+        "scale": 2,
+        "steward": "财务",
+        "aliases": "批准金额,采购额",
+        "description": "按订单统计已批准的人民币金额",
+        "unit": "CNY"
+      },
+      {
+        "id": "mixed",
+        "label": "跨币合计",
+        "concept": "orders",
+        "field": "minor",
+        "fn": "sum",
+        "filters": [
+          {
+            "field": "status",
+            "value": "approved",
+            "op": "eq"
+          }
+        ],
+        "timeField": "approved",
+        "currencyField": "currency",
+        "currency": "",
+        "scale": 2,
+        "steward": "财务",
+        "aliases": "",
+        "description": "按订单统计已批准的人民币金额",
+        "unit": ""
+      }
+    ],
+    "paths": [
+      {
+        "id": "material_path",
+        "label": "订单物料",
+        "first": "parent",
+        "second": "item",
+        "reverseFirst": true,
+        "reverseSecond": false
+      },
+      {
+        "id": "supply",
+        "label": "供货明细",
+        "first": "vendor",
+        "second": "parent",
+        "reverseFirst": true,
+        "reverseSecond": true
+      }
+    ],
+    "concepts": [
+      {
+        "id": "suppliers",
+        "label": "供应商",
+        "description": "",
+        "aliases": "",
+        "abstract": false,
+        "parent": "",
+        "props": [
+          {
+            "id": "supplier",
+            "label": "供应商编码",
+            "kind": "text",
+            "required": true,
+            "key": true,
+            "unique": false,
+            "unit": "",
+            "choices": [],
+            "initial": ""
+          },
+          {
+            "id": "company",
+            "label": "供应商名称",
+            "kind": "text",
+            "required": false,
+            "key": false,
+            "unique": false,
+            "unit": "",
+            "choices": [],
+            "initial": ""
+          }
+        ],
+        "base": "",
+        "mapping": {},
+        "strict": false
+      },
+      {
+        "id": "orders",
+        "label": "采购订单",
+        "description": "",
+        "aliases": "",
+        "abstract": false,
+        "parent": "",
+        "props": [
+          {
+            "id": "order",
+            "label": "订单号",
+            "kind": "text",
+            "required": true,
+            "key": true,
+            "unique": false,
+            "unit": "",
+            "choices": [],
+            "initial": ""
+          },
+          {
+            "id": "minor",
+            "label": "金额分",
+            "kind": "number",
+            "required": false,
+            "key": false,
+            "unique": false,
+            "unit": "",
+            "choices": [],
+            "initial": ""
+          },
+          {
+            "id": "currency",
+            "label": "币种",
+            "kind": "text",
+            "required": false,
+            "key": false,
+            "unique": false,
+            "unit": "",
+            "choices": [],
+            "initial": ""
+          },
+          {
+            "id": "status",
+            "label": "状态",
+            "kind": "text",
+            "required": false,
+            "key": false,
+            "unique": false,
+            "unit": "",
+            "choices": [],
+            "initial": ""
+          },
+          {
+            "id": "approved",
+            "label": "批准时间",
+            "kind": "text",
+            "required": false,
+            "key": false,
+            "unique": false,
+            "unit": "",
+            "choices": [],
+            "initial": ""
+          }
+        ],
+        "base": "",
+        "mapping": {},
+        "strict": false
+      },
+      {
+        "id": "lines",
+        "label": "订单行",
+        "description": "",
+        "aliases": "",
+        "abstract": false,
+        "parent": "",
+        "props": [
+          {
+            "id": "line",
+            "label": "明细号",
+            "kind": "text",
+            "required": true,
+            "key": true,
+            "unique": false,
+            "unit": "",
+            "choices": [],
+            "initial": ""
+          },
+          {
+            "id": "qty",
+            "label": "数量",
+            "kind": "number",
+            "required": false,
+            "key": false,
+            "unique": false,
+            "unit": "",
+            "choices": [],
+            "initial": ""
+          }
+        ],
+        "base": "",
+        "mapping": {},
+        "strict": false
+      },
+      {
+        "id": "materials",
+        "label": "物料",
+        "description": "",
+        "aliases": "",
+        "abstract": false,
+        "parent": "",
+        "props": [
+          {
+            "id": "material",
+            "label": "物料编码",
+            "kind": "text",
+            "required": true,
+            "key": true,
+            "unique": false,
+            "unit": "",
+            "choices": [],
+            "initial": ""
+          },
+          {
+            "id": "part",
+            "label": "物料名称",
+            "kind": "text",
+            "required": false,
+            "key": false,
+            "unique": false,
+            "unit": "",
+            "choices": [],
+            "initial": ""
+          }
+        ],
+        "base": "",
+        "mapping": {},
+        "strict": false
+      },
+      {
+        "id": "issues",
+        "label": "质量异常",
+        "description": "",
+        "aliases": "",
+        "abstract": false,
+        "parent": "",
+        "props": [
+          {
+            "id": "issue",
+            "label": "异常号",
+            "kind": "text",
+            "required": true,
+            "key": true,
+            "unique": false,
+            "unit": "",
+            "choices": [],
+            "initial": ""
+          },
+          {
+            "id": "description",
+            "label": "异常描述",
+            "kind": "text",
+            "required": false,
+            "key": false,
+            "unique": false,
+            "unit": "",
+            "choices": [],
+            "initial": ""
+          }
+        ],
+        "base": "",
+        "mapping": {},
+        "strict": false
+      }
+    ],
+    "relations": [
+      {
+        "id": "vendor",
+        "label": "向其采购",
+        "from": "orders",
+        "to": "suppliers",
+        "inverse": "供应订单",
+        "min": 0,
+        "many": false,
+        "oneToOne": false,
+        "self": false
+      },
+      {
+        "id": "parent",
+        "label": "所属订单",
+        "from": "lines",
+        "to": "orders",
+        "inverse": "包含明细",
+        "min": 0,
+        "many": false,
+        "oneToOne": false,
+        "self": false
+      },
+      {
+        "id": "item",
+        "label": "引用物料",
+        "from": "lines",
+        "to": "materials",
+        "inverse": "用于明细",
+        "min": 0,
+        "many": false,
+        "oneToOne": false,
+        "self": false
+      },
+      {
+        "id": "involves",
+        "label": "涉及",
+        "from": "materials",
+        "to": "issues",
+        "inverse": "涉及物料",
+        "min": 0,
+        "many": true,
+        "oneToOne": false,
+        "self": false
+      }
+    ]
+  },
+  "bindings": [
+    {
+      "concept": "suppliers",
+      "status": "unbound"
+    },
+    {
+      "concept": "orders",
+      "status": "unbound"
+    },
+    {
+      "concept": "lines",
+      "status": "unbound"
+    },
+    {
+      "concept": "materials",
+      "status": "unbound"
+    },
+    {
+      "concept": "issues",
+      "status": "unbound"
+    }
+  ],
+  "omissions": {
+    "attachments": 0,
+    "relations": 0
+  }
+}

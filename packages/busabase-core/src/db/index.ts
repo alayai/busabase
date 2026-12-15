@@ -36,7 +36,10 @@ function parsePgliteDataDir(url: string): string {
 }
 
 function getDatabaseUrl(): string {
-  return process.env.PG_DATABASE_URL ?? "pglite://.data/busabase";
+  const url = process.env.PG_DATABASE_URL;
+  if (process.env.NODE_ENV === "test" && url) return url;
+  if (!url || !/^postgres(ql)?:\/\//.test(url)) throw new Error("PostgreSQL URL required");
+  return url;
 }
 
 function getDbState(): DbState {

@@ -1623,6 +1623,7 @@ export const dashboardKo: CoreI18nMessages = {
     sourceUnavailable: "신원 정보를 사용할 수 없음",
   },
   operation: {
+    ontologyAssertion: "사실 검토",
     recordCreate: "레코드 생성",
     recordUpdate: "레코드 수정",
     recordDelete: "레코드 삭제",
@@ -1648,6 +1649,7 @@ export const dashboardKo: CoreI18nMessages = {
     docUpdate: "문서 수정",
     folderUpdate: "폴더 수정",
     whiteboardDocumentUpdate: "화이트보드 수정",
+    ontologyPublish: "온톨로지 게시",
     workflowDocumentUpdate: "워크플로 수정",
     htmlDocumentUpdate: "HTML 수정",
     skillFileCreate: "스킬 파일 생성",

@@ -1,0 +1,81 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>New Ontology · 首次试用记录</title>
+<style>
+*{box-sizing:border-box}body{background:#f2f7f6;margin:0 auto;padding:32px 18px;max-width:960px;color:#193337;font:15px/1.8 "Segoe UI","Microsoft YaHei",sans-serif}h1{margin:0;font-size:30px}h2{font-size:19px;margin-top:0}article,section{background:#fff;border:1px solid #cadbd8;border-radius:12px;margin-top:18px;padding:24px}a,button{background:#076b5c;color:white;padding:9px 15px;border:0;border-radius:7px;text-decoration:none;font:inherit;cursor:pointer}a{display:inline-block}button.alt{background:#e0f1ed;color:#10463e}button:disabled{opacity:.45}label{display:block;padding:5px 0}input:not([type=checkbox]),textarea,select{width:100%;border:1px solid #a9c1bb;border-radius:6px;padding:9px;font:inherit}input[type=checkbox]{width:18px;height:18px;vertical-align:middle;margin-right:12px;accent-color:#076b5c}.row{display:flex;gap:16px;align-items:center;flex-wrap:wrap}time{font:700 30px Consolas,monospace;color:#086254}small,p{color:#52716f}p{margin:7px 0}header{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap}#status{font-weight:600}#cards{display:grid;grid-template-columns:1fr 1fr;gap:16px}@media(max-width:650px){#cards{grid-template-columns:1fr}}</style>
+</head><body>
+<header><div><h1>首次试用记录</h1><small>New Ontology　/　M3 · T18</small></div><a href="http://127.0.0.1:15420/ontology" target="_blank" rel="noreferrer">打开本体库 ↗</a></header>
+<p>两位未参与开发的业务人员各自完成一项任务。使用虚构数据，分别填写代号，从创建本体开始计时，目标为每人 30 分钟内完成。记录仅保存在本机浏览器，可导出 JSON。</p>
+<details><summary>开始前准备与分开试用</summary><p>在应用所在电脑先运行项目根目录的 prepare-trial.bat，等待三张模拟表核对成功。若两位参与者使用不同浏览器配置，各自只填写分配的任务并导出。复核时在同一浏览器导入两份文件，无需发送到外部服务。</p><p>结束计时会保留未完成的项目。需要重新试用时先导出本轮，在新的浏览器配置中开始。</p></details>
+<div id="cards"></div>
+<section><h2>汇总试用记录</h2><p>只合并已结束计时的任务，已有记录不会被覆盖。导入后须重新核对重启结果。</p><input id="import" aria-label="导入计时记录" type="file" accept="application/json,.json" multiple><p id="notice" role="status"></p></section>
+<section><h2>共同复核</h2><p>双方完成操作后，重启应用，重新打开两个模型并检查版本、记录和关系。记录复核人、实际观察、问题及截图路径。即使成功也请保留求助次数。</p>
+<label>复核记录<textarea id="notes" rows="3" placeholder="复核代号、环境、是否保持一致、遗留问题"></textarea></label>
+<label><input id="restarted" type="checkbox">重启后已查回两套模型和对应实例</label>
+<div class="row"><button id="export">导出试用记录</button><span id="status" aria-live="polite"></span></div></section>
+<script>
+const key="new-ontology-trial-v1"
+const tasks=[["采购管理","从空白创建供应商、订单、物料，定义订单向供应商采购、订单关联物料两条关系。分别录入供应商 S01、物料 M01 和关联两者的订单 PO1，再从供应商反查订单。"],["设备维保","选择标识为 t18-equipment、t18-work-order、t18-technician 的三张已有表，核对厂区与设备编号组合键，确认报修设备和处理人关系。从 A、B 两厂的 001 号设备分别反查工单。"]]
+const steps=["创建本体并确认 3 个业务对象","配置业务键与 2 条关系","生成或绑定 Base 并校验","提交审阅并明确发布","查看实例并从目标反查来源"]
+const $=s=>document.querySelector(s)
+const data=JSON.parse(localStorage.getItem(key)||"null")||{runs:tasks.map(t=>({task:t[0],actor:"",start:null,end:null,helps:0,steps:steps.map(()=>false),comment:""})),restarted:false,notes:""}
+function refresh(){
+ const unique=new Set(data.runs.map(r=>r.actor.normalize("NFKC").trim().toLowerCase())).size===2
+ let valid=unique&&data.restarted&&data.notes.trim().length>0
+ data.runs.forEach((r,i)=>{
+ const el=$("#t"+i)
+ const ms=r.start?Math.max(0,(r.end||Date.now())-r.start):0
+ el.querySelector("time").textContent=String(Math.floor(ms/60000)).padStart(2,"0")+":"+String(Math.floor(ms/1000)%60).padStart(2,"0")
+ el.querySelector("b").textContent="求助 "+r.helps+" 次"
+ el.querySelector(".start").disabled=!!r.start||!r.actor.trim()
+ el.querySelector(".help").disabled=!r.start||!!r.end
+ el.querySelector(".finish").disabled=!r.start||!!r.end
+ el.querySelectorAll("input[type=checkbox]").forEach(x=>x.disabled=!r.start||!!r.end)
+ el.querySelector("input").disabled=!!r.start
+ valid=valid&&!!r.actor.trim()&&!!r.start&&!!r.end&&r.end>r.start&&ms<=1800000&&r.steps.every(Boolean)
+ })
+ $("#restarted").disabled=!data.runs.every(r=>r.end)
+ $("#status").textContent=valid?"两份记录达标，待业务负责人核实":"待补齐或复核，未标记通过"
+}
+function save(){localStorage.setItem(key,JSON.stringify(data));refresh()}
+data.runs.forEach((r,i)=>{
+ const el=document.createElement("article")
+ el.id="t"+i
+ el.innerHTML="<h2>"+r.task+"</h2><p>"+tasks[i][1]+"</p><label>试用人代号<input maxlength='40' placeholder='请勿填写真实姓名'></label><div class='row'><time></time><b></b></div><div class='row'><button class='start'>开始</button><button class='alt help'>求助 +1</button><button class='alt finish'>结束计时</button></div>"+steps.map(s=>"<label><input type='checkbox'>"+s+"</label>").join("")+"<label>问题与操作证据<textarea rows='3'></textarea></label>"
+ $("#cards").append(el)
+ const who=el.querySelector("input"),note=el.querySelector("textarea")
+ who.value=r.actor;who.oninput=()=>{r.actor=who.value;save()}
+ note.value=r.comment;note.oninput=()=>{r.comment=note.value;save()}
+ el.querySelectorAll("input[type=checkbox]").forEach((box,n)=>{box.checked=r.steps[n];box.onchange=()=>{r.steps[n]=box.checked;save()}})
+ el.querySelector(".start").onclick=()=>{r.start=Date.now();data.restarted=false;$("#restarted").checked=false;save()}
+ el.querySelector(".help").onclick=()=>{r.helps++;save()}
+ el.querySelector(".finish").onclick=()=>{if(confirm("结束后保留本次成绩，包括未完成项。确认结束？")){r.end=Date.now();save()}}
+})
+$("#import").onchange=async e=>{
+ try{
+  const merged=structuredClone(data.runs)
+  let added=0
+  for(const file of e.target.files){
+   if(file.size>1024*1024)throw Error("记录文件超过 1 MiB")
+   const content=JSON.parse(await file.text())
+   if(!Array.isArray(content.runs)||content.runs.length!==2||JSON.stringify(content.steps)!==JSON.stringify(steps))throw Error("不是本页导出的试用记录")
+   for(const [i,r] of content.runs.entries()){
+    if(!r?.end)continue
+    if(r.task!==tasks[i][0]||typeof r.actor!=="string"||!r.actor.trim()||r.actor.length>40||
+       !Number.isSafeInteger(r.start)||!Number.isSafeInteger(r.end)||r.start<=0||r.end<=r.start||r.end>Date.now()||
+       !Number.isSafeInteger(r.helps)||r.helps<0||typeof r.comment!=="string"||
+       !Array.isArray(r.steps)||r.steps.length!==steps.length||r.steps.some(v=>typeof v!=="boolean"))throw Error("任务字段或时间格式不正确")
+    const record={task:r.task,actor:r.actor,start:r.start,end:r.end,helps:r.helps,steps:r.steps,comment:r.comment}
+    if(JSON.stringify(merged[i])===JSON.stringify(record))continue
+    if(merged[i].start||merged[i].actor||merged[i].comment)throw Error(r.task+" 已有本地记录，未改动任何任务")
+    merged[i]=record;added++
+   }
+  }
+  if(!added)throw Error("没有可新增的已结束任务")
+  localStorage.setItem(key,JSON.stringify({...data,runs:merged,restarted:false,notes:""}))
+  location.reload()
+ }catch(err){$("#notice").textContent=err.message;e.target.value=""}
+}
+$("#notes").value=data.notes;$("#notes").oninput=e=>{data.notes=e.target.value;save()}
+$("#restarted").checked=data.restarted;$("#restarted").onchange=e=>{data.restarted=e.target.checked;save()}
+$("#export").onclick=()=>{const link=document.createElement("a");link.href=URL.createObjectURL(new Blob([JSON.stringify({...data,steps,exportedAt:new Date().toISOString()},null,2)],{type:"application/json"}));link.download="ontology-trial.json";link.click();setTimeout(()=>URL.revokeObjectURL(link.href),3000)}
+setInterval(refresh,1000);refresh()
+</script></body></html>

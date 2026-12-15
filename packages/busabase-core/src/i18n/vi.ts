@@ -1633,6 +1633,7 @@ export const dashboardVi: CoreI18nMessages = {
     sourceUnavailable: "Không có thông tin danh tính",
   },
   operation: {
+    ontologyAssertion: "Xem xét thông tin",
     recordCreate: "Tạo bản ghi",
     recordUpdate: "Cập nhật bản ghi",
     recordDelete: "Xóa bản ghi",
@@ -1658,6 +1659,7 @@ export const dashboardVi: CoreI18nMessages = {
     docUpdate: "Cập nhật tài liệu",
     folderUpdate: "Cập nhật thư mục",
     whiteboardDocumentUpdate: "Cập nhật bảng trắng",
+    ontologyPublish: "Xuất bản bản thể",
     workflowDocumentUpdate: "Cập nhật quy trình",
     htmlDocumentUpdate: "Cập nhật HTML",
     skillFileCreate: "Tạo tệp kỹ năng",

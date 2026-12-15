@@ -289,6 +289,8 @@ export const COMMIT_PAYLOAD_SCHEMAS = {
   folder_update: z.looseObject({ body: z.string(), bodyFormat: FolderBodyFormatSchema.optional() }),
   whiteboard_document_update: richNodeDocumentPayload,
   workflow_document_update: richNodeDocumentPayload,
+  ontology_assertion_decide:z.object({candidateId:z.string(),version:z.number().int(),claimHash:z.string(),sourceId:z.string()}).strict(),
+  ontology_publish: z.object({ summary:z.array(z.object({id:z.string(),label:z.string(),impact:z.string(),kind:z.string()})).optional(), revision: z.number().int(), parent: z.number().int(), digest: z.string(), model: z.record(z.string(),z.unknown()), restoredFrom:z.number().int().nullable() }).strict(),
   html_document_update: richNodeDocumentPayload,
 
   // ── Base schema operations ────────────────────────────────────────────────

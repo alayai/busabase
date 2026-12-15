@@ -127,6 +127,7 @@ const config = {
   reactStrictMode: true,
   reactCompiler: true,
   experimental: {
+    ...(process.env.ONTOLOGY_LOCAL === "1" ? {cpus: 3} : {}),
     // Prevent header-based RSC responses from sharing a URL cache key with HTML.
     validateRSCRequestHeaders: true,
     // The proxy.ts middleware layer enforces its own body-size cap ahead of
@@ -139,7 +140,7 @@ const config = {
   turbopack: {
     root: monorepoRoot,
   },
-  output: "standalone",
+  output: process.env.ONTOLOGY_LOCAL === "1" ? undefined : "standalone",
   // `lmdb` is external, so the tracer copies its code but not `dict/dict.txt`, a
   // data file it reads when opening a compressed database. Without it every
   // cache call on `REDIS_URL=lmdb://…` fails with ENOENT.

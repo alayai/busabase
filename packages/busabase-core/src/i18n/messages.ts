@@ -1723,6 +1723,7 @@ export const coreMessagesEn = {
     sourceUnavailable: "Identity unavailable",
   },
   operation: {
+    ontologyAssertion: "Review assertion",
     recordCreate: "Create record",
     recordUpdate: "Update record",
     recordDelete: "Delete record",
@@ -1748,6 +1749,7 @@ export const coreMessagesEn = {
     docUpdate: "Update doc",
     folderUpdate: "Update folder",
     whiteboardDocumentUpdate: "Update whiteboard",
+    ontologyPublish: "Publish ontology",
     workflowDocumentUpdate: "Update workflow",
     htmlDocumentUpdate: "Update HTML",
     skillFileCreate: "Create skill file",

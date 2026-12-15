@@ -126,6 +126,8 @@ export const operationLabelKeys: Record<OperationKind, keyof CoreI18nMessages["o
   airapp_file_delete: "airappFileDelete",
   airapp_file_update: "airappFileUpdate",
   airapp_metadata_update: "airappMetadataUpdate",
+  ontology_publish: "ontologyPublish",
+  ontology_assertion_decide:"ontologyAssertion",
   node_create: "nodeCreate",
   node_delete: "nodeDelete",
   node_move: "nodeMove",

@@ -1,0 +1,319 @@
+"use client";
+import {
+  idsOf,
+  initialValue,
+  measure,
+  propsOf,
+  type Row,
+  traverse,
+} from "busabase-core/ontology/model";
+import { ArrowRight, Plus, Trash2 } from "lucide-react";
+import { useState } from "react";
+import type { Info } from "./client";
+export function Instances({
+  info,
+  run,
+}: {
+  info: Info;
+  run: (action: string, params: object) => Promise<boolean>;
+}) {
+  const [type, setType] = useState(""),
+    [selected, setSelected] = useState(""),
+    [search, setSearch] = useState("");
+  const [values, setValues] = useState<Record<string, unknown>>({}),
+    [depth, setDepth] = useState(1),
+    [key, setKey] = useState("");
+  const m = info.history[0]?.body;
+  const rows = info.live.rows;
+  if (!m?.concepts.some((c) => c.base))
+    return (
+      <div className="on-empty">
+        <h3>尚无可用数据表</h3>
+        <p>请在「数据映射」中绑定或生成表，然后提交审阅并发布。</p>
+      </div>
+    );
+  const types = m.concepts.filter((c) => c.base);
+  const c = types.find((x) => x.id === type) || types[0],
+    props = propsOf(m, c);
+  const current = rows.find((r) => r.id === selected);
+  const list = rows.filter(
+    (x) =>
+      x.concept === c.id &&
+      Object.values(x.values).join(" ").toLowerCase().includes(search.toLowerCase()),
+  );
+  const expand = traverse(m, rows, selected, depth);
+  function show(r: Row) {
+    const x = m.concepts.find((c) => c.id === r.concept)!;
+    return (
+      x.label +
+      " · " +
+      propsOf(m, x)
+        .filter((p) => p.key)
+        .map((p) => String(r.values[p.id]))
+        .join(" / ")
+    );
+  }
+  function open(r: Row) {
+    setType(r.concept);
+    setSelected(r.id);
+    setValues(r.values);
+    setSearch("");
+  }
+  const base = info.sources.find((s) => s.id === c.base);
+  const payload = {
+    row: current?.id,
+    head: current?.head,
+    concept: c.id,
+    version: info.model.active,
+  };
+  return (
+    <div className="on-content">
+      <div className="on-heading">
+        <div>
+          <h2>实例探索</h2>
+          <p>使用发布版本 v{info.model.active} · 点击记录查看正反向关系</p>
+        </div>
+        <input
+          placeholder="搜索当前表"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
+        {base && (
+          <a href={"/dashboard/local/base/" + base.slug} target="_blank" rel="noreferrer">
+            原表 ↗
+          </a>
+        )}
+        <button
+          type="button"
+          className="primary"
+          disabled={!base}
+          onClick={() => {
+            setSelected("new");
+            setKey(crypto.randomUUID());
+            setValues(
+              Object.fromEntries(
+                props.map((p) => [p.id, initialValue(p) ?? (p.kind === "checkbox" ? false : null)]),
+              ),
+            );
+          }}
+        >
+          <Plus size={16} />
+          新增实例
+        </button>
+      </div>
+      {info.live.issues.map((x) => (
+        <div className="on-alert" key={x.at + x.code + x.message}>
+          {x.message}
+        </div>
+      ))}
+      <div className="on-line on-types">
+        {types.map((x) => (
+          <button
+            type="button"
+            key={x.id}
+            className={c === x ? "current" : ""}
+            onClick={() => {
+              setType(x.id);
+              setSelected("");
+              setSearch("");
+            }}
+          >
+            {x.label} · {rows.filter((r) => r.concept === x.id).length}
+          </button>
+        ))}
+      </div>
+      {m.measures
+        ?.filter((d) => d.concept === c.id)
+        .map((d) => (
+          <div className="on-card on-line" key={d.id}>
+            <strong>{d.label}</strong>{" "}
+            {info.live.issues.length
+              ? "数据异常，暂停计算"
+              : (measure(d, list)?.toLocaleString("zh-CN", {
+                  style: d.fn === "ratio" ? "percent" : "decimal",
+                  maximumFractionDigits: 8,
+                }) ?? "无数据") +
+                " " +
+                (d.fn === "ratio" ? "" : d.unit)}
+            <small>按当前筛选 · {list.length} 条记录</small>
+          </div>
+        ))}
+      <div className="on-split">
+        <div className="on-card on-table">
+          <table>
+            <thead>
+              <tr>
+                {props.map((p) => (
+                  <th key={p.id}>
+                    {p.label} {p.unit}
+                  </th>
+                ))}
+                <th>关系</th>
+              </tr>
+            </thead>
+            <tbody>
+              {list.map((r) => (
+                <tr key={r.id} className={current === r ? "current" : ""} onClick={() => open(r)}>
+                  {props.map((p) => (
+                    <td key={p.id}>{String(r.values[p.id] ?? "—")}</td>
+                  ))}
+                  <td>
+                    <button type="button" onClick={() => open(r)}>
+                      查看 <ArrowRight size={14} />
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {!list.length && (
+            <div className="on-empty">
+              <p>暂无匹配的{c.label}记录</p>
+            </div>
+          )}
+        </div>
+        {selected && (
+          <div className="on-card">
+            <h3>
+              {current ? "编辑" : "新增"}
+              {c.label}
+            </h3>
+            {props.map((p) => (
+              <label htmlFor={"instance-" + p.id} key={p.id}>
+                {p.label}
+                {p.unit && " (" + p.unit + ")"}
+                {(p.required || p.key) && " *"}
+                {p.kind === "select" ? (
+                  <select
+                    id={"instance-" + p.id}
+                    aria-label={p.label + (p.required || p.key ? " *" : "")}
+                    value={String(values[p.id] ?? "")}
+                    onChange={(e) => setValues({ ...values, [p.id]: e.target.value || null })}
+                  >
+                    <option value="">请选择</option>
+                    {p.choices.map((v) => (
+                      <option key={v} value={v}>
+                        {v}
+                      </option>
+                    ))}
+                  </select>
+                ) : p.kind === "checkbox" ? (
+                  <input
+                    id={"instance-" + p.id}
+                    type="checkbox"
+                    checked={!!values[p.id]}
+                    onChange={(e) => setValues({ ...values, [p.id]: e.target.checked })}
+                  />
+                ) : (
+                  <input
+                    id={"instance-" + p.id}
+                    type={p.kind}
+                    value={String(values[p.id] ?? "")}
+                    onChange={(e) =>
+                      setValues({
+                        ...values,
+                        [p.id]:
+                          e.target.value === ""
+                            ? null
+                            : p.kind === "number"
+                              ? Number(e.target.value)
+                              : e.target.value,
+                      })
+                    }
+                  />
+                )}
+              </label>
+            ))}
+            {m.relations
+              .filter((r) => r.from === c.id)
+              .map((r) => (
+                <label key={r.id}>
+                  {r.label}
+                  {!!r.min && " *"}
+                  <select
+                    aria-label={r.label + (r.min ? " *" : "")}
+                    multiple={r.many}
+                    value={r.many ? idsOf(values[r.id]) : String(values[r.id] ?? "")}
+                    onChange={(e) =>
+                      setValues({
+                        ...values,
+                        [r.id]: r.many
+                          ? [...e.target.selectedOptions].map((o) => o.value)
+                          : e.target.value || null,
+                      })
+                    }
+                  >
+                    {!r.many && <option value="">请选择</option>}
+                    {rows
+                      .filter((x) => x.concept === r.to)
+                      .map((x) => (
+                        <option key={x.id} value={x.id}>
+                          {show(x)}
+                        </option>
+                      ))}
+                  </select>
+                </label>
+              ))}
+            <div className="on-line">
+              <button
+                type="button"
+                className="primary"
+                onClick={async () => {
+                  if (await run("write", { ...payload, values, key: current ? undefined : key }))
+                    setSelected("");
+                }}
+              >
+                保存实例
+              </button>
+              <button type="button" onClick={() => setSelected("")}>
+                取消
+              </button>
+              {current && (
+                <button
+                  type="button"
+                  title="归档记录"
+                  onClick={async () => {
+                    if (confirm("将记录移至回收站？") && (await run("delete", payload)))
+                      setSelected("");
+                  }}
+                >
+                  <Trash2 size={16} />
+                </button>
+              )}
+            </div>
+            {current && (
+              <>
+                <div className="on-section">
+                  <strong>关联路径</strong>
+                  <select value={depth} onChange={(e) => setDepth(+e.target.value)}>
+                    {[1, 2, 3].map((i) => (
+                      <option key={i} value={i}>
+                        {i} 跳
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                {expand.steps.map((s) => {
+                  const row = rows.find((x) => x.id === s.id)!;
+                  return (
+                    <button type="button" className="on-path" key={s.id} onClick={() => open(row)}>
+                      {s.level} · {s.via} → {show(row)}
+                    </button>
+                  );
+                })}
+                {!expand.steps.length && <p>没有关联记录</p>}
+                {expand.truncated && <p>已达到 200 个节点或 500 次关系遍历上限</p>}
+                <p className="on-hint">记录版本 {current.head}</p>
+                {current.cr && (
+                  <a href={"/dashboard/local/inbox/" + current.cr} target="_blank" rel="noreferrer">
+                    查看变更请求 ↗
+                  </a>
+                )}
+              </>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

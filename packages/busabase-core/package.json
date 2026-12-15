@@ -5,6 +5,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./ontology/*": "./src/domains/ontology/*.ts",
     ".": {
       "types": "./src/index.ts",
       "default": "./src/index.ts"

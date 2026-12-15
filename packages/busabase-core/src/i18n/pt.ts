@@ -1650,6 +1650,7 @@ export const dashboardPt: CoreI18nMessages = {
     sourceUnavailable: "Identidade indisponível",
   },
   operation: {
+    ontologyAssertion: "Revisar afirmação",
     recordCreate: "Criar registro",
     recordUpdate: "Atualizar registro",
     recordDelete: "Excluir registro",
@@ -1675,6 +1676,7 @@ export const dashboardPt: CoreI18nMessages = {
     docUpdate: "Atualizar documento",
     folderUpdate: "Atualizar pasta",
     whiteboardDocumentUpdate: "Atualizar quadro branco",
+    ontologyPublish: "Publicar ontologia",
     workflowDocumentUpdate: "Atualizar fluxo de trabalho",
     htmlDocumentUpdate: "Atualizar HTML",
     skillFileCreate: "Criar arquivo de skill",

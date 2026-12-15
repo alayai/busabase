@@ -24,6 +24,7 @@
  * when the app imports the plugin. This barrel covers first-party types only.)
  */
 
+import { registerNodeRuntime } from "./node-runtime";
 import "../domains/airapp/handlers";
 import "../domains/base/logic/merge/base";
 import "../domains/doc/handlers";
@@ -36,3 +37,4 @@ import "../domains/skill/handlers";
 // Registers the skill/drive/airapp file-tree kinds, which the three file-tree
 // hydrators resolve through `getFileTreeKind`.
 import "../domains/filetree/kinds";
+registerNodeRuntime("ontology", { genericDetail: true });

@@ -403,7 +403,7 @@ export function OperationReviewSection({
   const targetHref = getOperationTargetHref(changeRequest, operation);
   // An anonymous visitor may hold `submit` on a public share (enough to OPEN a
   // change request) but never enough to re-author someone else's operation.
-  const canRevise = !readOnly && !isAnonymous && isChangeRequestRevisable(changeRequest);
+  const canRevise = !operation.operation.startsWith("ontology_") && !readOnly && !isAnonymous && isChangeRequestRevisable(changeRequest);
   // A proposed `member` value has no record behind it yet, so the diff resolves
   // people from the REVIEWER's own roster. Fetched only when this operation's
   // Base actually has a people-typed field and this section is open — a reviewer
@@ -497,11 +497,24 @@ export function OperationReviewSection({
               {operation.operation === "base_convert_field" ? (
                 <ConvertFieldImpact changeRequest={changeRequest} operation={operation} />
               ) : null}
-              <OperationFieldChanges
-                changeRequest={changeRequest}
-                fieldUsers={diffFieldUsers}
-                operation={operation}
-              />
+              {operation.operation==="ontology_assertion_decide" ? (
+                <a className="underline" href={`/ontology?node=${encodeURIComponent(operation.nodeId??"")}&evidence=1`}>返回本体工作台，实时核对原文与业务事实</a>
+              ) : operation.operation === "ontology_publish" && !isAnonymous ? (
+                <div className="space-y-2">
+                  <strong>本体发布 · 基线 v{String(operation.headCommit.payload.parent)}</strong>
+                  {Array.isArray(operation.headCommit.payload.summary) &&
+                    operation.headCommit.payload.summary.map((item) => (
+                      <p key={String(item.id)}>{String(item.kind)} · {String(item.label)} · {String(item.impact)}</p>
+                    ))}
+                  <a className="underline" href={`/ontology?node=${encodeURIComponent(operation.nodeId ?? "")}`}>打开本体工作台核对完整差异</a>
+                </div>
+              ) : (
+                <OperationFieldChanges
+                  changeRequest={changeRequest}
+                  fieldUsers={diffFieldUsers}
+                  operation={operation}
+                />
+              )}
             </>
           )}
           {!isAnonymous ? (

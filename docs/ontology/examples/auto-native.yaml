@@ -1,0 +1,124 @@
+data_layer:
+  databases:
+  - id: west
+    dialect: ''
+    schemas:
+    - id: westpublic
+      name: public
+      database_name: ''
+      tables:
+      - id: westsupplier
+        name: supplier
+        description: ''
+        pk:
+        - code
+        type: ''
+        columns:
+        - id: westsuppliercode
+          name: code
+          description: ''
+          type: text
+          sample_values:
+          - omitted-secret
+          is_nullable: true
+          is_unique: false
+      - id: westorders
+        name: orders
+        description: ''
+        pk:
+        - code
+        type: ''
+        columns:
+        - id: westorderscode
+          name: code
+          description: ''
+          type: text
+          sample_values:
+          - omitted-secret
+          is_nullable: true
+          is_unique: false
+        - id: westorderssupplier_code
+          name: supplier_code
+          description: ''
+          type: text
+          sample_values:
+          - omitted-secret
+          is_nullable: true
+          is_unique: false
+  - id: east
+    dialect: ''
+    schemas:
+    - id: eastpublic
+      name: public
+      database_name: ''
+      tables:
+      - id: eastsupplier
+        name: supplier
+        description: ''
+        pk:
+        - code
+        type: ''
+        columns:
+        - id: eastsuppliercode
+          name: code
+          description: ''
+          type: text
+          sample_values:
+          - omitted-secret
+          is_nullable: true
+          is_unique: false
+      - id: eastorders
+        name: orders
+        description: ''
+        pk:
+        - code
+        type: ''
+        columns:
+        - id: eastorderscode
+          name: code
+          description: ''
+          type: text
+          sample_values:
+          - omitted-secret
+          is_nullable: true
+          is_unique: false
+        - id: eastorderssupplier_code
+          name: supplier_code
+          description: ''
+          type: text
+          sample_values:
+          - omitted-secret
+          is_nullable: true
+          is_unique: false
+  foreign_keys:
+  - source_column_id: westorderssupplier_code
+    target_column_id: westsuppliercode
+  joins: []
+semantic_layer:
+  terms:
+  - id: a
+    name: Orders
+    description: ''
+    generation_status: generated
+    generation_note: null
+    represents:
+    - westorders
+    columns_attributes:
+    - id: aa
+      name: Order code
+      description: ''
+      column_id: westorderscode
+  semantic_fks: []
+  sql_attributes:
+    manual:
+    - id: measure
+      name: Manual KPI
+      description: ''
+      sql: SELECT 'omitted-sql'
+      sql_column_is: []
+      term_id: ''
+    table: []
+    sql: []
+    bridge_table: []
+  custom_analyses: []
+zones: []

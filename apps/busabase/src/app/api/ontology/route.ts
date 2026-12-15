@@ -1,0 +1,41 @@
+import { runWithLocalContext } from "busabase-core/context";
+import { handle } from "busabase-core/ontology/service";
+import { ZodError } from "zod";
+import { resolveRelayPermissionContext } from "~/lib/relay-permission";
+export const runtime = "nodejs";
+export async function POST(request: Request) {
+  const h = request.headers,
+    host = h.get("host") ?? "",
+    origin = h.get("origin");
+  if (
+    process.env.ONTOLOGY_LOCAL !== "1" ||
+    !/^((127\.0\.0\.1)|localhost)(:\d+)?$/.test(host) ||
+    (origin && origin !== "http://" + host) ||
+    h.get("x-ontology") !== "workbench" ||
+    h.get("sec-fetch-site") === "cross-site" ||
+    h.has("authorization") ||
+    (h.has("x-forwarded-host") && h.get("x-forwarded-host") !== host) ||
+    resolveRelayPermissionContext(h).permissionLevel
+  ) {
+    return Response.json({ error: "仅允许本机工作台访问" }, { status: 403 });
+  }
+  try {
+    if (Number(h.get("content-length")) > 8_000_000) return new Response(null, { status: 413 });
+    const body = await request.json();
+    const result = await runWithLocalContext({}, () => handle(body, request.signal));
+    return Response.json(result, { headers: { "Cache-Control": "no-store" } });
+  } catch (e) {
+    if (e instanceof ZodError)
+      return Response.json(
+        { error: e.issues[0].path.join(".") + " " + e.issues[0].message },
+        { status: 422 },
+      );
+    if (e instanceof Error && "code" in e && typeof e.code === "string" && /^[A-Z_]+$/.test(e.code))
+      return Response.json({ error: e.message }, { status: e.code === "NOT_FOUND" ? 404 : 409 });
+    console.error("[ontology]", e);
+    return Response.json(
+      { error: "处理失败，请检查 PostgreSQL、RustFS 和服务日志" },
+      { status: 500 },
+    );
+  }
+}

@@ -1,3 +1,17 @@
+# New Ontology · 本地 MVP
+
+[M6 指标与问答](docs/ontology/M6_ACCEPTANCE.md) 提供指标试算、样例认证、两跳路径、证据回查、只读 MCP 与可导入示例。
+
+本项目从 alayai/busabase 的 `d5414594eab3` 派生。Windows 下运行 [start-ontology.bat](start-ontology.bat)，进入 [业务本体工作台](http://127.0.0.1:15420/ontology)。运行依赖 PostgreSQL 和 RustFS。
+
+[启动与试用手册](docs/ontology/MVP.md) · [验收记录](docs/ontology/MVP_ACCEPTANCE.md) · [开发计划](DEVELOPMENT_PLAN.md)
+
+[M4 文档证据与 M5 建模建议](docs/ontology/M45_ACCEPTANCE.md) 已可在本机试用，含质检示例、外部连接配置、复现命令和真实联调边界。
+
+以下保留上游 Busabase 的说明。上游 npm 包和默认数据库配置仅用于了解基线，启动本项目请使用上面的脚本。
+
+---
+
 <div align="center">
 
 <picture>

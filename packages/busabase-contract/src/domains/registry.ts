@@ -16,6 +16,7 @@
  * Dependency-free so it can sit at the base of the dependency graph.
  */
 
+import { ontologyNodeType } from "./ontology/definition";
 import { airappNodeType } from "./airapp/definition";
 import { baseNodeType } from "./base/definition";
 import { docNodeType } from "./doc/definition";
@@ -83,6 +84,7 @@ export const BUILTIN_NODE_TYPES = [
   formNodeType,
   whiteboardNodeType,
   workflowNodeType,
+  ontologyNodeType,
   htmlNodeType,
 ] as const;
 

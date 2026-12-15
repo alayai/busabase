@@ -1633,6 +1633,7 @@ export const dashboardJa: CoreI18nMessages = {
     sourceUnavailable: "識別情報を利用できません",
   },
   operation: {
+    ontologyAssertion: "事実を確認",
     recordCreate: "レコードを作成",
     recordUpdate: "レコードを更新",
     recordDelete: "レコードを削除",
@@ -1658,6 +1659,7 @@ export const dashboardJa: CoreI18nMessages = {
     docUpdate: "ドキュメントを更新",
     folderUpdate: "フォルダを更新",
     whiteboardDocumentUpdate: "ホワイトボードを更新",
+    ontologyPublish: "オントロジーを公開",
     workflowDocumentUpdate: "ワークフローを更新",
     htmlDocumentUpdate: "HTML を更新",
     skillFileCreate: "スキルファイルを作成",

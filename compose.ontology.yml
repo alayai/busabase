@@ -1,0 +1,32 @@
+name: new-ontology
+services:
+  pg:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_DB: ontology
+      POSTGRES_USER: ontology
+      POSTGRES_PASSWORD: ${ONTOLOGY_DB_SECRET:?run setup}
+    ports:
+      - "127.0.0.1:15432:5432"
+    volumes:
+      - ontology-pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -U ontology -d ontology"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  rustfs:
+    image: rustfs/rustfs:1.0.5
+    environment:
+      RUSTFS_ACCESS_KEY: ${ONTOLOGY_STORAGE_USER:?run setup}
+      RUSTFS_SECRET_KEY: ${ONTOLOGY_STORAGE_SECRET:?run setup}
+      RUSTFS_VOLUMES: /data
+      RUSTFS_CONSOLE_ENABLE: "true"
+    ports:
+      - "127.0.0.1:19000:9000"
+      - "127.0.0.1:19001:9001"
+    volumes:
+      - ontology-fs:/data
+volumes:
+  ontology-pg:
+  ontology-fs:
