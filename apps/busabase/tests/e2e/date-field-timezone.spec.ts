@@ -123,7 +123,7 @@ test("a picked day is the same day in San Francisco, on the grid and the calenda
   await page.context().close();
 });
 
-test("Beijing turns on Include time and sets a Friday 18:00 deadline", async ({ browser }) => {
+test("Beijing turns on Include time and sets a Friday 18:00 deadline", async ({ browser, request }) => {
   const page = await openIn(browser, "Asia/Shanghai", `/dashboard/local/base/${baseSlug}/design`);
   await page
     .getByRole("button", { name: "Rename Deadline", exact: true })
@@ -167,6 +167,13 @@ test("Beijing turns on Include time and sets a Friday 18:00 deadline", async ({ 
     }
     await page.getByRole("button", { name: "Update Now", exact: true }).click();
     await expect(page.getByRole("button", { name: "Update Now", exact: true })).toHaveCount(0);
+    // The optimistic editor closes before the commit. Do not navigate away
+    // and cancel the pending request before the server has stored its offset.
+    await expect.poll(async () => {
+      const data=await json<{records:Array<{headCommit:{payload:Record<string,unknown>}}>}>(
+        await request.get(`/api/v1/records?baseSlug=${baseSlug}&pageSize=100`));
+      return data.records.find(r=>r.headCommit.payload.title===title)?.headCommit.payload.deadline;
+    }).toBe(wallTime+":00+08:00");
   }
   await page.context().close();
 });

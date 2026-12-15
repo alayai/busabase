@@ -2,10 +2,11 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import type { Dirent } from "node:fs";
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createExactDumpReplayFixture } from "./helpers/exact-dump-replay";
 
@@ -39,7 +40,7 @@ describe("multipart receipts survive a real HTTP server crash", () => {
       [
         "--conditions=react-server",
         "--import",
-        require.resolve("tsx/esm"),
+        pathToFileURL(require.resolve("tsx/esm")).href,
         path.join(__dirname, "helpers/dump-parts-http-server.ts"),
       ],
       {
@@ -152,6 +153,18 @@ describe("multipart receipts survive a real HTTP server crash", () => {
     expect(markerBeforeCrash.sourceArchiveChecksum).toBe(archiveA.sourceArchiveChecksum);
     expect(markerBeforeCrash.expectedTables).toEqual(archiveA.expectedTables);
     await first.stop();
+
+    // Without Linux boot and PID namespace identity, a crashed owner may only
+    // be reclaimed after its lease expires. Advance the two test leases.
+    for (const space of [a, b]) {
+      const [key] = (await files(prefix(space))).filter((k) => k.endsWith("/receipt.json"));
+      const filename = path.join(storageDir, key);
+      const receipt = JSON.parse(await readFile(filename, "utf8"));
+      if (receipt.owner.host === null) {
+        expect(receipt.leaseExpiresAt).toBeGreaterThan(Date.now());
+        await writeFile(filename, JSON.stringify({ ...receipt, leaseExpiresAt: Date.now() - 1 }));
+      }
+    }
 
     const restarted = await start();
     expect(

@@ -1,0 +1,15 @@
+{
+  "build": "TmEPfFK7gWXgqeKLTlxsO",
+  "archive": ".tmp/releases/TmEPfFK7gWXgqeKLTlxsO/new-ontology-TmEPfFK7gWXgqeKLTlxsO-win-x64.zip",
+  "bytes": 85334004,
+  "sha256": "48f0170db58802af4bd9401b43bc30ebd22e985a060e38d9148242fd891dcf6f",
+  "platform": "win32",
+  "arch": "x64",
+  "node": "v24.24.0",
+  "restoredDatabase": "ont_restore_5af6aacac87f",
+  "restoredBucket": "ont-restore-5af6aacac87f",
+  "objectHashMatched": true,
+  "query": 0.6666666666666666,
+  "browser": "Edge",
+  "tested": "2026-12-15T04:26:43.115Z"
+}

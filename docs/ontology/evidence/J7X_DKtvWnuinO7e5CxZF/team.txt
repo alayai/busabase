@@ -1,0 +1,5 @@
+Build J7X_DKtvWnuinO7e5CxZF · 2026-12-15T06:03:28.115Z
+PASS Keycloak 26.4.7 authorization code + PKCE, Edge five independent sessions, three accounts, two spaces, anonymous request denied
+PASS T36/T37/T46 self approval blocked, independent publish, same business key isolated, scoped totals 101 and 202, attachment + export policy
+PASS T38/T46 queued task cancelled at checkpoint zero, prior attachment and source access denied after revocation, connection hub role boundary
+PASS T38 row + column exclusion, revision invalidation, grant audit, logout, role withdrawal and expired session

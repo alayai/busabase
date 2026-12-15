@@ -41,7 +41,7 @@ function internalWrites(file: string, source = readFileSync(file, "utf8")) {
   });
   const unsupported = (node: t.Node): never => {
     throw new Error(
-      `${path.relative(sourceRoot, file)}:${node.loc?.start.line}: Cannot prove this internal Vault key is protected: ${source.slice(node.start ?? 0, node.end ?? 0)}. Add coverage for its key construction before adding this writer.`,
+      `${path.relative(sourceRoot, file).replaceAll("\\","/")}:${node.loc?.start.line}: Cannot prove this internal Vault key is protected: ${source.slice(node.start ?? 0, node.end ?? 0)}. Add coverage for its key construction before adding this writer.`,
     );
   };
   // Resolve only today's literal/constant/template-prefix convention. Unknown
@@ -130,7 +130,7 @@ function internalWrites(file: string, source = readFileSync(file, "utf8")) {
     if (!t.isObjectProperty(key)) return unsupported(key);
     const shape = keyShape(key.value);
     writes.push({
-      location: `${path.relative(sourceRoot, file)}:${key.loc?.start.line}`,
+      location: `${path.relative(sourceRoot, file).split(path.sep).join("/")}:${key.loc?.start.line}`,
       key: shape.prefix + (shape.dynamic ? "STRUCTURAL_TEST_SUFFIX" : ""),
     });
   };

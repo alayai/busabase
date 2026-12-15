@@ -34,7 +34,9 @@ export const dynamic = "force-dynamic";
  * existing posture — `/api/rpc` has no auth either — but it is a deliberate
  * trade. See the sibling `/api/storage/[...key]` read route.
  */
-export const { POST, PUT } = createDevUploadRoute({
+const relay = createDevUploadRoute({
   gateProduction: false,
   verifyContentAddressedKey: true,
 });
+export const POST: typeof relay.POST=(...args)=>process.env.ONTOLOGY_TEAM==="1"?Promise.resolve(new Response(null,{status:404})):relay.POST(...args)
+export const PUT: typeof relay.PUT=(...args)=>process.env.ONTOLOGY_TEAM==="1"?Promise.resolve(new Response(null,{status:404})):relay.PUT(...args)

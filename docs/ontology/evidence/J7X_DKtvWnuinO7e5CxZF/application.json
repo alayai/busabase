@@ -1,0 +1,94 @@
+{
+  "build": "J7X_DKtvWnuinO7e5CxZF",
+  "start": "2026-12-15T06:05:38.509Z",
+  "results": [
+    "100 API save/read cycles for 100 types, 1000 fields, 200 relations",
+    "Edge keyboard expansion, bilingual model, narrow screen and connection hub",
+    "10 rounds x 20 concurrent publications, one winner and one event each",
+    "T42 read-only maintenance, resume, rollback v1 as v11 with v10 retained",
+    "Packaged server readback"
+  ],
+  "publish": [
+    {
+      "round": 1,
+      "ok": 1,
+      "versions": 1,
+      "events": 1
+    },
+    {
+      "round": 2,
+      "ok": 1,
+      "versions": 2,
+      "events": 2
+    },
+    {
+      "round": 3,
+      "ok": 1,
+      "versions": 3,
+      "events": 3
+    },
+    {
+      "round": 4,
+      "ok": 1,
+      "versions": 4,
+      "events": 4
+    },
+    {
+      "round": 5,
+      "ok": 1,
+      "versions": 5,
+      "events": 5
+    },
+    {
+      "round": 6,
+      "ok": 1,
+      "versions": 6,
+      "events": 6
+    },
+    {
+      "round": 7,
+      "ok": 1,
+      "versions": 7,
+      "events": 7
+    },
+    {
+      "round": 8,
+      "ok": 1,
+      "versions": 8,
+      "events": 8
+    },
+    {
+      "round": 9,
+      "ok": 1,
+      "versions": 9,
+      "events": 9
+    },
+    {
+      "round": 10,
+      "ok": 1,
+      "versions": 10,
+      "events": 10
+    }
+  ],
+  "timing": {
+    "save": {
+      "samples": 100,
+      "p50": 37.810999999999694,
+      "p95": 71.44520000000011,
+      "max": 162.89969999999994
+    },
+    "get": {
+      "samples": 100,
+      "p50": 57.4434999999994,
+      "p95": 97.74209999999994,
+      "max": 184.16660000000047
+    },
+    "open": {
+      "samples": 10,
+      "p50": 321.22049999999945,
+      "p95": 574.1869999999999,
+      "max": 574.1869999999999
+    }
+  },
+  "end": "2026-12-15T06:06:22.891Z"
+}

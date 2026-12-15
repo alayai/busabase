@@ -2,6 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 import { runWithLocalContext } from "busabase-core/context";
 import { intentSchema } from "busabase-core/ontology/query";
 import { auditDenial, queryRequest } from "busabase-core/ontology/query-service";
+import { member, teamMode, teamRequest } from "busabase-core/ontology/team";
 import { z } from "zod";
 import { resolveRelayPermissionContext } from "~/lib/relay-permission";
 
@@ -52,7 +53,7 @@ export async function POST(request: Request) {
     .map((x) => x.trim())
     .filter(Boolean);
   if (
-    process.env.ONTOLOGY_LOCAL !== "1" ||
+    (!teamMode() && process.env.ONTOLOGY_LOCAL !== "1") ||
     !/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host) ||
     h.get("origin") ||
     (h.has("x-forwarded-host") && h.get("x-forwarded-host") !== host) ||
@@ -112,7 +113,16 @@ export async function POST(request: Request) {
     const args = schemas[name].safeParse(params.arguments);
     if (!args.success || !allowed.includes(args.data.id)) return denied();
     const a = args.data;
-    const read = (p: object) => queryRequest({ ...p, id: a.id }, "mcp", request.signal);
+    const read = async (p: object) => {
+      const body = { ...p, id: a.id };
+      const work = () => queryRequest(body, "mcp", request.signal);
+      if (!teamMode()) return work();
+      const principal = await member(
+        process.env.ONTOLOGY_MCP_SUBJECT ?? "",
+        process.env.ONTOLOGY_MCP_SPACE ?? "",
+      );
+      return teamRequest(principal, body, work, true);
+    };
     try {
       let value: unknown;
       if ("query" in a) {

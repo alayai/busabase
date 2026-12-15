@@ -1,0 +1,101 @@
+{
+  "target": "ont_restore_5af6aacac87f",
+  "Bucket": "ont-restore-5af6aacac87f",
+  "elapsedMs": 3463,
+  "snapshot": "2026-12-15T04:19:43.140Z",
+  "tables": {
+    "ont_models": {
+      "count": 201,
+      "digest": "c7c5500e8e21ff1f3d69b6a98c1e404e0eb96625e64138b5537cc09333f352ce"
+    },
+    "ont_versions": {
+      "count": 252,
+      "digest": "a0883d6eb4c72d97421cfb01e1ddbd31be0c82bd2a71ba83906fdffa10f73f20"
+    },
+    "ont_checks": {
+      "count": 666,
+      "digest": "a2e8d13f1c4298d0cc5c1a27a0c5e2c7c63306ca777aa8500aeeaf21c2301796"
+    },
+    "ont_outbox": {
+      "count": 252,
+      "digest": "7f1286ce596095bd6bc01c533c95d956b0c5626e39b0ac9a13a0598c2767db7f"
+    },
+    "ont_assets": {
+      "count": 74,
+      "digest": "a86922d7ca7b097f50b6f490d318273a735e4f178a85c487baa96f0e6c80c005"
+    },
+    "ont_candidates": {
+      "count": 34,
+      "digest": "74bce400b550a7390b028c7c5fa703a5ae700ae5d2889b81bd6a64fa0df06fb2"
+    },
+    "ont_decisions": {
+      "count": 49,
+      "digest": "4be84bfa1c1dd6b4a9db21a4db15e67adf69337b16de8c8d4475a41e1ff3ed8c"
+    },
+    "ont_assertions": {
+      "count": 12,
+      "digest": "091298ed1c3aa2c5bc93e9acc980c50fc798eb075c9662cd63cbba5beb6492fb"
+    },
+    "ont_assertion_sources": {
+      "count": 17,
+      "digest": "b87a1af0b57de763ed4d7c8956b1fa965266a3aa5f48315b363dabc23c8b98e2"
+    },
+    "ont_catalogs": {
+      "count": 17,
+      "digest": "8e355e01faf148f0a61ddb9f80398c4ede3672b34637db400d9d4ec9213b796d"
+    },
+    "ont_import_runs": {
+      "count": 79,
+      "digest": "306328cec8653e89d9b0b7a9a014ad943f66de4d484e3eb9f0a5f0d0e3635af7"
+    },
+    "ont_members": {
+      "count": 15,
+      "digest": "092ce2f0dc15cc04a29f51a914846f4ad188bad757c7d6b1bc38f92d3d0918f3"
+    },
+    "ont_audit": {
+      "count": 116,
+      "digest": "c7fb65d6df3c5fca15d959d8959b40f4c825ce042ee5b8d3d6ea6f7a8bb5009a"
+    },
+    "ont_sources": {
+      "count": 30,
+      "digest": "59b2c2304b7abe022f36e234c68a11cde5c7e61b90668ff37060c50974dd5005"
+    },
+    "ont_jobs": {
+      "count": 27,
+      "digest": "1f1f9579013a860ed660023475f3d6df8ad771c972043d70ef02cc0374cfe94d"
+    },
+    "ont_query_runs": {
+      "count": 566,
+      "digest": "03f59a3e92b15b1bbba7d3cfa6577b7619ebd47cef2be735d9f0fb757e0d5caf"
+    },
+    "ont_metric_tests": {
+      "count": 3,
+      "digest": "f5aeb9260e5ee2c63c5e386ab6d85f3b833fdc831e3052a2e0be20749dde4010"
+    },
+    "busabase_nodes": {
+      "count": 545,
+      "digest": "7ee97804ec9b780e62a978509ca14d0d6cb379da1a6ef8d4920a9b40f8442824"
+    },
+    "busabase_commits": {
+      "count": 1488,
+      "digest": "cd943201b48cb1c145ff4ffa8a472c68a1156fe97252ade950d2dacb861873be"
+    },
+    "busabase_records": {
+      "count": 402,
+      "digest": "3f33b64a1cceddf580b4ca331a0f87b47ab6f0ba0e9f723046c061ac139e7249"
+    },
+    "busabase_change_requests": {
+      "count": 1473,
+      "digest": "c85d2083fb3d4f31848aabf31ed66264ee014672a9234cd2d6d7780238802120"
+    },
+    "busabase_reviews": {
+      "count": 1426,
+      "digest": "e5db2a5b263e98631341f32f0b6e0a40d307f77e2666b22478c859fe09d74c54"
+    }
+  },
+  "documents": 23,
+  "objects": 142,
+  "assets": 74,
+  "missingBlocked": true,
+  "sessionsRestored": 0
+}

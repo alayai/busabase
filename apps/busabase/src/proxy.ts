@@ -95,6 +95,11 @@ const handleEmbedRequest = async (
 };
 
 export async function proxy(request: NextRequest) {
+  if(process.env.ONTOLOGY_TEAM==="1"){
+    const path=request.nextUrl.pathname
+    if(!["/api/ontology","/api/ontology/auth","/api/ontology/mcp","/ontology","/ontology/integrations","/"].includes(path))return new NextResponse(null,{status:404})
+    return NextResponse.next()
+  }
   const redirectPath = getLegacyDashboardRedirect(request.nextUrl.pathname);
   if (redirectPath) {
     const redirected = request.nextUrl.clone();

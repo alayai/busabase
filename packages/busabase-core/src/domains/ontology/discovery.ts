@@ -37,7 +37,28 @@ export type JoinStat = {
   bridge: boolean;
   id: string;
 };
+export type ModelEvidence = {
+  source: string;
+  document: string;
+  chunk: string;
+  revision: string;
+  digest: string;
+  start: number;
+  end: number;
+  truncated: boolean;
+};
+export type Generation = {
+  provider: "Ollama";
+  model: string;
+  inputHash: string;
+  outputHash: string;
+  catalog?: { source: string; digest: string };
+  evidence?: ModelEvidence;
+  applied?: { actor: string; paths: string[]; revision: number };
+};
 export type Proposal = {
+  ai?: Generation;
+  dataDigest?: string;
   model: Model;
   bases?: string[];
   format: string;

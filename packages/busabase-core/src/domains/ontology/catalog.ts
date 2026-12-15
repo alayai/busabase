@@ -1,11 +1,12 @@
 import "server-only";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, gt, isNull } from "drizzle-orm";
 import postgres from "postgres";
 import { getContextSpaceId } from "../../context";
 import { getDb } from "../../db";
 import { busabaseCommits as commits, busabaseRecords as records } from "../../db/schema";
 import { listBases } from "../base/logic/queries";
-import { resolveProfile, unavailable } from "./connectors";
+import { batchSize, maxRows, sameHeads } from "./batches";
+import { hash, resolveProfile, unavailable } from "./connectors";
 import { baseConcept, baseProp, edge, hashId, kindFor, type Proposal } from "./discovery";
 import type { SourceConfig } from "./knowledge";
 import { type Concept, canonical, empty, type Model, normalize, type Prop } from "./model";
@@ -214,10 +215,54 @@ function profile(tables: Table[], source: string, current: Model): Proposal {
   }
   return proposal;
 }
+async function baseRows(
+  db: Awaited<ReturnType<typeof getDb>>,
+  base: string,
+  after: string,
+  limit: number,
+) {
+  const space = getContextSpaceId();
+  return db
+    .select({ id: records.id, head: records.headCommitId, values: commits.payload })
+    .from(records)
+    .innerJoin(commits, and(eq(records.headCommitId, commits.id), eq(commits.spaceId, space)))
+    .where(
+      and(
+        eq(records.baseId, base),
+        eq(records.spaceId, space),
+        isNull(records.archivedAt),
+        after ? gt(records.id, after) : undefined,
+      ),
+    )
+    .orderBy(records.id)
+    .limit(limit);
+}
+export async function previewBase(base: string, after = "") {
+  const table = (await listBases()).find((x) => x.id === base);
+  if (!table) return unavailable("SCOPE_DENIED");
+  const columns = table.fields
+    .flatMap((f) => {
+      const name = typeof f.name === "string" ? f.name : (Object.values(f.name)[0] ?? f.slug);
+      return ["text", "number", "date", "checkbox", "select"].includes(f.type) &&
+        !secret.test(f.slug + " " + name)
+        ? [{ name, slug: f.slug }]
+        : [];
+    })
+    .slice(0, 20);
+  const data = await baseRows(await getDb(), base, after, 21);
+  return {
+    columns,
+    rows: data.slice(0, 20).map((row) => ({
+      id: row.id,
+      values: columns.map((c) => String(row.values[c.slug] ?? "").slice(0, 160)),
+    })),
+    next: data.length > 20 ? data[19].id : undefined,
+  };
+}
 export async function scanBases(ids: string[], current: Model, guard: () => Promise<void>) {
   const list = await listBases(),
-    db = await getDb(),
-    space = getContextSpaceId();
+    db = await getDb();
+  const heads: string[][] = [];
   if (!ids.length || !ids.every((id) => list.some((b) => b.id === id)))
     return unavailable("SCOPE_DENIED");
   const tables: Table[] = [];
@@ -251,24 +296,29 @@ export async function scanBases(ids: string[], current: Model, guard: () => Prom
         });
       }
     }
-    const data = await db
-      .select({ id: records.id, values: commits.payload })
-      .from(records)
-      .innerJoin(commits, and(eq(records.headCommitId, commits.id), eq(commits.spaceId, space)))
-      .where(and(eq(records.baseId, id), eq(records.spaceId, space), isNull(records.archivedAt)))
-      .limit(5001);
-    total += data.length;
-    if (
-      data.length > 5000 ||
-      total > 25000 ||
-      fields.length > 100 ||
-      tables.reduce((n, t) => n + t.fields.length, fields.length) > 2000
-    )
+    if (fields.length > 100 || tables.reduce((n, t) => n + t.fields.length, fields.length) > 2000)
       return unavailable("PROFILE_LIMIT");
     const safe = [
       ...fields.filter((f) => !f.sensitive).map((f) => f.slug),
       ...links.map((l) => l.from[0]),
     ];
+    const rows: Table["rows"] = [];
+    let after = "";
+    const snapshot = new Map<string, string>();
+    for (;;) {
+      await guard();
+      const batch = await baseRows(db, id, after, batchSize);
+      total += batch.length;
+      if (total > maxRows) return unavailable("PROFILE_LIMIT");
+      for (const x of batch) {
+        heads.push([id, x.id, x.head]);
+        snapshot.set(x.id, x.head);
+        rows.push({ ...Object.fromEntries(safe.map((k) => [k, x.values[k]])), $record: x.id });
+      }
+      if (batch.length < batchSize) break;
+      after = batch[batch.length - 1].id;
+    }
+    if (!(await sameHeads(db, id, snapshot))) return unavailable("SOURCE_CHANGED");
     tables.push({
       id: b.id,
       name: b.name,
@@ -277,13 +327,10 @@ export async function scanBases(ids: string[], current: Model, guard: () => Prom
       links,
       local: true,
       pk: [],
-      rows: data.map((x) => ({
-        ...Object.fromEntries(safe.map((k) => [k, x.values[k]])),
-        $record: x.id,
-      })),
+      rows,
     });
   }
-  return profile(tables, "base", current);
+  return { ...profile(tables, "base", current), dataDigest: hash(heads) };
 }
 export async function scanPostgres(
   c: Extract<SourceConfig, { kind: "postgres" }>,

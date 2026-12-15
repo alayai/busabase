@@ -1,6 +1,9 @@
 import type { Page, Route } from "@playwright/test";
 import { expect, test } from "./_fixtures";
 
+const uploadTarget = (url: URL) => url.pathname.startsWith("/api/storage/upload") ||
+  (url.searchParams.has("X-Amz-Signature") && url.searchParams.get("x-id") === "PutObject");
+
 const logicalRpcUrls = (url: string, postData: string | null): string[] => {
   if (!url.includes("/api/rpc")) return [];
   if (!url.includes("/__batch__") || !postData) return [url];
@@ -57,7 +60,7 @@ test("Drive upload leaves the dialog, survives SPA navigation, and refreshes on 
     uploadReached = resolve;
   });
 
-  await page.route("**/api/storage/upload**", async (route) => {
+  await page.route(uploadTarget, async (route) => {
     uploadReached();
     await continueAfter(route, heldUpload);
   });
@@ -103,7 +106,7 @@ test("Drive upload can be cancelled before it creates a Change Request", async (
     uploadReached = resolve;
   });
 
-  await page.route("**/api/storage/upload**", async (route) => {
+  await page.route(uploadTarget, async (route) => {
     uploadReached();
     await continueAfter(route, heldUpload);
   });
@@ -135,7 +138,7 @@ test("Drive retry keeps successful children and submits one immediate Change Req
   const changeRequestCount = watchFileTreeChangeRequests(page);
   let storageAttempts = 0;
 
-  await page.route("**/api/storage/upload**", async (route) => {
+  await page.route(uploadTarget, async (route) => {
     storageAttempts += 1;
     if (storageAttempts === 2) {
       await route.fulfill({ body: "temporary upload failure", status: 500 });

@@ -27,6 +27,7 @@ import {
   reference,
 } from "./query";
 import { ontModels, ontQueryRuns as runs, ontMetricTests as tests } from "./schema";
+import { policyRevision, teamScope } from "./team";
 
 export const queryActions = z.enum([
   "query-plan",
@@ -84,7 +85,13 @@ export async function queryRequest(
     modelId = q.id;
   const scope = and(eq(runs.space, space), eq(runs.modelId, modelId), eq(runs.actor, actor));
   const identity = { actor, modelId, space };
-  const policy = hash([identity, surface, getContextPermissionLevel(), getContextIsSpaceManager()]);
+  const policy = hash([
+    identity,
+    surface,
+    getContextPermissionLevel(),
+    getContextIsSpaceManager(),
+    policyRevision(),
+  ]);
   const trace = q.trace ?? randomUUID();
   const owned = and(scope, eq(runs.id, trace), eq(runs.policy, policy));
   if (q.action === "query-cancel") {
@@ -255,7 +262,7 @@ export async function queryRequest(
         if (answer.formula)
           answer.message += " · " + (latest?.passed === 1 ? "样例已认证" : "待认证");
       }
-      if (intent.evidence && answer.status === "answered") {
+      if (intent.evidence && answer.status === "answered" && !teamScope()?.denied.length) {
         const evidence = await visibleEvidence(db, modelId, 20, signal);
         const refs = new Map(rows.map((r) => [r.id, reference(body, r).label]));
         const citations: Citation[] = [];
@@ -301,6 +308,10 @@ export async function queryRequest(
                 ? "部分证据未核验"
                 : "缺少可核验的已批准证据");
         }
+      }
+      if (intent.evidence && teamScope()?.denied.length) {
+        answer.status = metric ? "partial" : "unanswerable";
+        answer.message = "当前范围不开放原文";
       }
       const latest = await check();
       if (latest.version !== version || watermark(latest.rows) !== stamp)

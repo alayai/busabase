@@ -16,6 +16,7 @@ import {
 } from "./knowledge";
 import { canonical } from "./model";
 import type { ontSources } from "./schema";
+import { openConnection, type ConnectionInput } from "./connection-secret";
 
 export const hash = (value: unknown) =>
   createHash("sha256")
@@ -39,10 +40,33 @@ const profile = z
     credentialRef: z.string().regex(/^ONTOLOGY_SOURCE_[A-Z0-9_]+$/),
     scopes: z.array(z.string().min(1).max(128)).min(1).max(50),
     tenant: z.string().max(100).default(""),
+    auth: z.enum(["api-key", "bearer"]).optional(),
     timeout: z.number().int().min(500).max(30000).default(7000),
   })
   .strict();
 export type Profile = z.infer<typeof profile>;
+type ResolvedProfile = Profile & { token?: string };
+const directProfiles = new WeakMap<SourceConfig, ResolvedProfile>();
+export function directSource(value: ConnectionInput) {
+  const { kind, endpoint, scope, auth, tenant, token } = value;
+  const id = "ui-" + hash([kind, endpoint, scope, tenant, auth]).slice(0, 40);
+  const config =
+    kind === "auto"
+      ? ({ kind, profile: id, database: scope } as const)
+      : ({ kind, profile: id, kb: scope } as const);
+  directProfiles.set(config, {
+    id,
+    kind,
+    endpoint,
+    scopes: [scope],
+    credentialRef: id,
+    tenant,
+    auth,
+    token,
+    timeout: 7000,
+  });
+  return config;
+}
 export function profiles() {
   const config = process.env.ONTOLOGY_CONNECTIONS;
   if (!config) return [];
@@ -62,7 +86,9 @@ export function registry() {
     configured: !!process.env[credentialRef],
   }));
 }
-export function resolveProfile(c: Exclude<SourceConfig, { kind: "doc" }>) {
+export function resolveProfile(c: Exclude<SourceConfig, { kind: "doc" }>): ResolvedProfile {
+  const direct = directProfiles.get(c);
+  if (direct) return direct;
   const scope = c.kind === "weknora" ? c.kb : c.kind === "auto" ? c.database : c.schema;
   const p = profiles().find(
     (x) => x.id === c.profile && x.kind === c.kind && x.scopes.includes(scope),
@@ -86,14 +112,25 @@ export function signature(c: SourceConfig) {
 }
 export function configured(s: SourceRow) {
   if (s.disabled) return unavailable("SOURCE_DISABLED");
-  const c = sourceInput.parse(s.config);
+  let c = sourceInput.parse(s.config);
+  if (typeof s.config.sealed === "string") {
+    try {
+      const saved = directSource(
+        openConnection(s.config.sealed, JSON.stringify([s.space, s.modelId, s.id])),
+      );
+      if (hash(saved) !== hash(c)) return unavailable("SCOPE_DENIED");
+      c = saved;
+    } catch {
+      return unavailable("SCOPE_DENIED");
+    }
+  }
   if (signature(c) !== s.config.signature) return unavailable("SCOPE_DENIED");
   return c;
 }
 const safeId = z.string().regex(/^[\p{L}\p{N}_:-][\p{L}\p{N}_.:-]{0,127}$/u);
 const enc = (x: string) => encodeURIComponent(safeId.parse(x));
-async function http(p: Profile, path: string, body?: object) {
-  const key = process.env[p.credentialRef];
+async function http(p: ResolvedProfile, path: string, body?: object) {
+  const key = p.token ?? process.env[p.credentialRef];
   if (!p.endpoint || !key) return unavailable("SCOPE_DENIED");
   const u = new URL(p.endpoint);
   if (
@@ -114,12 +151,17 @@ async function http(p: Profile, path: string, body?: object) {
       redirect: "error",
       cache: "no-store",
       method: body ? "POST" : "GET",
-      headers: { "X-API-Key": key, "Content-Type": "application/json" },
+      headers: {
+        ...(p.auth === "bearer" ? { Authorization: "Bearer " + key } : { "X-API-Key": key }),
+        ...(p.kind === "weknora" && p.tenant ? { "X-Tenant-ID": p.tenant } : {}),
+        "Content-Type": "application/json",
+      },
       body: body ? JSON.stringify(body) : undefined,
       signal: AbortSignal.timeout(p.timeout),
     });
     if (!r.ok) {
       await r.body?.cancel();
+      if (p.kind === "auto" && r.status === 422) return unavailable("AUTO_SCOPE_INVALID");
       return unavailable(
         [401, 403, 404].includes(r.status)
           ? "SCOPE_DENIED"
@@ -149,6 +191,31 @@ async function http(p: Profile, path: string, body?: object) {
     if (e instanceof SourceError) throw e;
     return unavailable("SOURCE_UNAVAILABLE");
   }
+}
+const databaseList = z.object({
+  data: z.array(
+    z.object({
+      id: z.string().trim().min(1).max(128),
+      name: z.string().trim().min(1).max(256),
+    }),
+  ),
+});
+export async function autoDatabases(p: ResolvedProfile) {
+  if (p.kind !== "auto") return unavailable("BAD_SOURCE");
+  const text = await http(p, "/api/datasources/dbs");
+  try {
+    const { data } = databaseList.parse(JSON.parse(text));
+    return data
+      .filter((db) => p.token || p.scopes.includes(db.id))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  } catch {
+    return unavailable("BAD_CONTRACT");
+  }
+}
+export function autoProfile(id: string) {
+  const p = profiles().find((x) => x.kind === "auto" && x.id === id);
+  if (!p) return unavailable("SCOPE_DENIED");
+  return p;
 }
 export async function remoteModel(c: Extract<SourceConfig, { kind: "auto" }>) {
   const p = resolveProfile(c);

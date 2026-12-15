@@ -122,7 +122,9 @@ export const parseStorageUrl = (url: string): StorageConfig => {
 
   let urlObj: URL;
   try {
-    urlObj = new URL(url);
+    // Windows callers may supply either local:C:\dir or local://C:\dir.
+    const localDrive = /^local:(?:\/\/)?([a-z]:[\\/].*)$/i.exec(url);
+    urlObj = new URL(localDrive ? "local:///" + localDrive[1].replaceAll("\\", "/") : url);
   } catch {
     throw new Error(
       "Invalid STORAGE_URL format. Expected: provider://accessKey:secretKey@endpoint[:port]/bucket?params",
@@ -137,7 +139,9 @@ export const parseStorageUrl = (url: string): StorageConfig => {
     // host = empty or ignored
     // pathname = absolute path on disk
     // searchParams = options
-    const localRoot = urlObj.pathname;
+    const localRoot = /^\/[a-z]:\//i.test(urlObj.pathname)
+      ? decodeURIComponent(urlObj.pathname.slice(1))
+      : urlObj.pathname;
     const localBaseUrl = urlObj.searchParams.get("base_url") || "/uploads";
     // Write-side counterpart of `base_url`: where the host app mounts the
     // upload relay that `generateUploadPresignedUrl()` points clients at.
@@ -461,6 +465,12 @@ export class S3Storage implements IStorage {
    * 生成公开访问 URL
    */
   getPublicUrl(key: string): string {
+    // The loopback Busabase host serves private RustFS objects via its hardened
+    // read handler. Never send the browser an unsigned private bucket URL.
+    if (process.env.ONTOLOGY_TEAM !== "1" &&
+        (process.env.ONTOLOGY_LOCAL === "1" || process.env.BUSABASE_PRIVATE_STORAGE === "1")) {
+      return "/api/storage/" + key.split("/").map(encodeURIComponent).join("/");
+    }
     // Development: use download proxy
     if (process.env.NODE_ENV === "development") {
       return `/api/dev/attachment/${key}`;

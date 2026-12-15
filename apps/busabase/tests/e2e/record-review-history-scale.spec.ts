@@ -31,8 +31,10 @@ test("10,000 histories stay bounded and recover after a failed next page", async
   await page.getByRole("link", { name: "Customer history acceptance", exact: true }).click();
   await expect(page.getByRole("grid")).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath("scale-base-entry.png"), fullPage: true });
-  await page.getByText("Scale customer", { exact: true }).dblclick();
-  await expect(page.getByRole("heading", { name: "Scale customer", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Open: Scale customer", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "Scale customer", level: 1, exact: true }),
+  ).toBeVisible();
   const recordPath = `/dashboard/local/base/${fixture.baseSlug}/${fixture.recordId}`;
   await page.goto(`${recordPath}?source=history-acceptance`);
   const history = page
@@ -127,8 +129,10 @@ test("10,000 histories remain usable on a narrow screen", async ({ page }, testI
     await page.keyboard.press("Escape");
   }
   await expect(page.getByRole("grid")).toBeVisible();
-  await page.getByText("Scale customer", { exact: true }).dblclick();
-  await expect(page.getByRole("heading", { name: "Scale customer", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "打开: Scale customer", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "Scale customer", level: 1, exact: true }),
+  ).toBeVisible();
   const history = page
     .locator("section")
     .filter({ has: page.getByText("评审历史", { exact: true }) })
@@ -138,7 +142,7 @@ test("10,000 histories remain usable on a narrow screen", async ({ page }, testI
   await seeAll.scrollIntoViewIfNeeded();
   await page.screenshot({ path: testInfo.outputPath("scale-mobile-preview.png"), fullPage: true });
   await seeAll.click();
-  await expect(page).toHaveURL(new RegExp(`${fixture.recordId}/activity$`));
+  await expect(page).toHaveURL(new RegExp(`${fixture.recordId}/activity\\?fromView=grid-view$`));
   const activity = page.locator('[data-dashboard-scroll="activity"]');
   await expect(activity.locator("a")).toHaveCount(50);
   const loadMore = activity.getByRole("button", { name: "加载更多" });
@@ -158,8 +162,10 @@ test("record activity recovers when its first page fails", async ({ page }, test
   const fixture = readFixture();
   await page.goto("/dashboard/local/home");
   await page.getByRole("link", { name: "Customer history acceptance", exact: true }).click();
-  await page.getByText("Scale customer", { exact: true }).dblclick();
-  await expect(page.getByRole("heading", { name: "Scale customer", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Open: Scale customer", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "Scale customer", level: 1, exact: true }),
+  ).toBeVisible();
   let failFirstPage = true;
   await page.route("**/api/rpc/activity/listForRecordPaged", async (route) => {
     if (failFirstPage) {
@@ -177,7 +183,7 @@ test("record activity recovers when its first page fails", async ({ page }, test
     .filter({ has: page.getByText("Review history", { exact: true }) })
     .last();
   await history.getByRole("link", { name: "See all" }).click();
-  await expect(page).toHaveURL(new RegExp(`${fixture.recordId}/activity$`));
+  await expect(page).toHaveURL(new RegExp(`${fixture.recordId}/activity\\?fromView=grid-view$`));
   const activity = page.locator('[data-dashboard-scroll="activity"]');
   const retry = activity.getByRole("button", { name: "Retry" });
   await expect(retry).toBeVisible({ timeout: 30_000 });

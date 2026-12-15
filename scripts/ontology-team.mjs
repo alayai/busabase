@@ -1,0 +1,374 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import {
+  appendFileSync,
+  closeSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { chromium } from "@playwright/test";
+import postgres from "postgres";
+
+const pg = new URL(process.env.PG_DATABASE_URL),
+  bucket = new URL(process.env.STORAGE_URL);
+assert.equal(pg.host, "127.0.0.1:15432");
+assert.equal(bucket.host, "127.0.0.1:19000");
+pg.pathname = "/ontology_test_mvp";
+bucket.pathname = "/ontology-mvp-test";
+const db = postgres(pg.href, { max: 2 });
+const id = randomUUID().slice(0, 8),
+  out = ".tmp/evidence/release/",
+  realm = "qa" + id;
+const keycloak = "ont-kc-" + id,
+  origin = "http://127.0.0.1:15427",
+  issuer = "http://127.0.0.1:15428/realms/" + realm;
+const west = "team-west-" + id,
+  east = "team-east-" + id;
+const people = ["editor", "reviewer", "reader"].map((username) => ({
+  id: randomUUID(),
+  username,
+  email: username + "@example.invalid",
+  firstName: username,
+  lastName: "QA",
+  enabled: true,
+  emailVerified: true,
+  credentials: [{ type: "password", value: randomUUID(), temporary: false }],
+}));
+const [editor, reviewer, reader] = people;
+const grant = (user, space, roles, models = ["*"], sources = ["*"]) => ({
+  subject: user.id,
+  space,
+  roles,
+  models,
+  sources,
+  denied: [],
+});
+const accounts = [
+  grant(editor, west, ["admin", "modeler", "reviewer", "record", "source", "export"]),
+  grant(editor, east, ["modeler", "record", "source"]),
+  grant(reviewer, west, ["reviewer"]),
+  grant(reviewer, east, ["reviewer"]),
+  grant(reader, west, ["reader"], ["*"], []),
+];
+const fixture = resolve(".tmp", realm + "-realm.json");
+mkdirSync(out, { recursive: true });
+const log = out + "team.txt";
+writeFileSync(
+  log,
+  "Build " +
+    readFileSync("apps/busabase/.next/BUILD_ID", "utf8").trim() +
+    " · " +
+    new Date().toISOString() +
+    "\n",
+);
+const pass = (s) => {
+  console.log("PASS", s);
+  appendFileSync(log, "PASS " + s + "\n");
+};
+const docker = (...args) =>
+  execFileSync("docker", args, { encoding: "utf8", windowsHide: true, timeout: 90000 }).trim();
+let app,
+  browser,
+  started = false;
+const ready = async (url) => {
+  for (let i = 0; i < 120; i++) {
+    if (
+      await fetch(url, { signal: AbortSignal.timeout(2000) }).then(
+        (r) => r.ok,
+        () => false,
+      )
+    )
+      return;
+    await delay(750);
+  }
+  throw Error("Startup timeout " + url);
+};
+const login = async (user, space) => {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 940 } });
+  const p = await ctx.newPage();
+  p.setDefaultTimeout(18000);
+  await p.goto(origin + "/ontology");
+  await p.getByLabel("团队空间").fill(space);
+  await p.getByRole("button", { name: "团队登录" }).click();
+  await p.locator("#username").fill(user.username);
+  await p.locator("#password").fill(user.credentials[0].value);
+  await p.locator("#kc-login").click();
+  await p.waitForURL(origin + "/ontology**");
+  const me = await (await ctx.request.get(origin + "/api/ontology/auth?me=1")).json();
+  assert.equal(me.subject, user.id, "OIDC code flow failed");
+  assert.equal(me.space, space);
+  await p.getByRole("heading", { name: "本体库", exact: true }).waitFor();
+  return {
+    p,
+    ctx,
+    call: async (action, params = {}, status = 200) => {
+      const response = await ctx.request.post(origin + "/api/ontology", {
+        headers: { "x-ontology": "workbench", origin },
+        data: { action, ...params },
+      });
+      const d = await response.json();
+      assert.equal(response.status(), status, action + " " + response.status() + " " + d.error);
+      return d;
+    },
+  };
+};
+try {
+  for (const port of [15427, 15428])
+    assert.equal(
+      await fetch("http://127.0.0.1:" + port).then(
+        () => true,
+        () => false,
+      ),
+      false,
+    );
+  writeFileSync(
+    fixture,
+    JSON.stringify({
+      realm,
+      enabled: true,
+      sslRequired: "none",
+      accessTokenLifespan: 900,
+      users: people,
+      clients: [
+        {
+          clientId: "ontology",
+          publicClient: true,
+          standardFlowEnabled: true,
+          redirectUris: [origin + "/api/ontology/auth"],
+          attributes: { "pkce.code.challenge.method": "S256" },
+        },
+      ],
+    }),
+    { mode: 0o600, flag: "wx" },
+  );
+  docker(
+    "run",
+    "-d",
+    "--name",
+    keycloak,
+    "-p",
+    "127.0.0.1:15428:8080",
+    "--mount",
+    "type=bind,source=" +
+      fixture +
+      ",target=/opt/keycloak/data/import/" +
+      realm +
+      "-realm.json,readonly",
+    "quay.io/keycloak/keycloak:26.4.7",
+    "start-dev",
+    "--import-realm",
+    "--hostname=http://127.0.0.1:15428",
+  );
+  started = true;
+  const fd = openSync(".tmp/team-server.log", "a");
+  app = spawn(
+    process.execPath,
+    ["../../node_modules/next/dist/bin/next", "start", "--hostname", "127.0.0.1", "-p", "15427"],
+    {
+      cwd: "apps/busabase",
+      windowsHide: true,
+      env: {
+        ...process.env,
+        ONTOLOGY_LOCAL: "0",
+        ONTOLOGY_TEAM: "1",
+        ONTOLOGY_ISSUER: issuer,
+        ONTOLOGY_ORIGIN: origin,
+        ONTOLOGY_CLIENT: "ontology",
+        ONTOLOGY_BOOTSTRAP: JSON.stringify(accounts),
+        PG_DATABASE_URL: pg.href,
+        STORAGE_URL: bucket.href,
+        ONTOLOGY_CONNECTIONS: "[]",
+      },
+      stdio: ["ignore", fd, fd],
+    },
+  );
+  closeSync(fd);
+  await ready(origin + "/ontology");
+  await ready(issuer + "/.well-known/openid-configuration");
+  browser = await chromium.launch({ channel: "msedge" });
+  const anonymous = await fetch(origin + "/api/ontology", {
+    method: "POST",
+    headers: { origin, "x-ontology": "workbench", "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "list" }),
+  });
+  assert.equal(anonymous.status, 401);
+  const a = await login(editor, west),
+    b = await login(reviewer, west),
+    c = await login(reader, west),
+    d = await login(editor, east),
+    e = await login(reviewer, east);
+  pass(
+    "Keycloak 26.4.7 authorization code + PKCE, Edge five independent sessions, three accounts, two spaces, anonymous request denied",
+  );
+  const draft = {
+    concepts: [
+      {
+        id: "equipment",
+        label: "设备",
+        props: [
+          { id: "serial", label: "编号", kind: "text", key: true, required: true },
+          { id: "price", label: "价格", kind: "number", required: true, key: false },
+        ],
+      },
+    ],
+    relations: [
+      {
+        id: "linked",
+        label: "关联",
+        inverse: "反向",
+        from: "equipment",
+        to: "equipment",
+        many: true,
+        min: 0,
+        self: true,
+      },
+    ],
+    measures: [
+      { id: "total", concept: "equipment", field: "price", label: "总价", fn: "sum", unit: "元" },
+    ],
+  };
+  async function prepare(actor, other, price) {
+    const { id } = await actor.call("create", { name: "设备台账", draft });
+    const { revision } = await actor.call("provision", { id, revision: 1 });
+    const { cr } = await actor.call("submit", { id, revision });
+    await actor.call("publish", { id, revision, cr }, 403);
+    await other.call("publish", { id, revision, cr });
+    const row = await actor.call("write", {
+      id,
+      concept: "equipment",
+      version: 1,
+      values: { serial: "A001", price },
+    });
+    assert.ok(row.materialized);
+    return { id, row: row.id };
+  }
+  const left = await prepare(a, b, 101),
+    right = await prepare(d, e, 202);
+  const model = { id: left.id };
+  assert.equal((await a.call("list")).models.length, 1);
+  assert.equal((await c.call("query-ask", { ...model, question: "总价" })).value, 101);
+  assert.equal((await d.call("query-ask", { id: right.id, question: "总价" })).value, 202);
+  await d.call("get", model, 404);
+  await c.call("save", model, 403);
+  await c.call("export-model", model, 403);
+  for (const action of ["base-page","ai-context","ai-preview","ai-history"])
+    await c.call(action, model, 403);
+  await b.call("ai-preview", model, 403);
+  assert.deepEqual(await b.call("ai-history",model),[]);
+  const asset = await a.call("file", {
+    ...model,
+    name: "trace.txt",
+    data: Buffer.from("west private").toString("base64"),
+  });
+  await c.call("download", { ...model, asset: asset.id }, 403);
+  await d.call("download", { id: right.id, asset: asset.id }, 409);
+  assert.ok((await a.call("download", { ...model, asset: asset.id })).data);
+  pass(
+    "T36/T37/T46 self approval blocked, independent publish, same business key isolated, scoped totals 101 and 202, attachment + export policy",
+  );
+  const auth = await a.call("team-list");
+  const r = auth.people.find((x) => x.subject === reader.id);
+  const author = auth.people.find((x) => x.subject === reviewer.id);
+  await a.call("team-grant", { ...author, roles: ["modeler", "reviewer"], sources: ["*"] });
+  const operator = await login(reviewer, west);
+  const { doc } = await a.call("doc-create", { ...model, name: "工单", data: "A001 关联 A001。" });
+  const { source } = await a.call("source-add", {
+    ...model,
+    name: "测试文档",
+    config: { kind: "doc", doc },
+  });
+  const job = await operator.call("extract-run", {
+    ...model,
+    source,
+    template: { predicates: ["linked"] },
+    version: 1,
+    key: randomUUID(),
+  });
+  assert.equal(job.state, "queued");
+  assert.ok((await operator.call("download", { ...model, asset: asset.id })).data);
+  await a.call("team-grant", {
+    ...author,
+    revision: author.revision + 1,
+    roles: ["modeler", "reviewer"],
+    sources: [],
+  });
+  await operator.call("job-step", { ...model, job: job.id }, 401);
+  const [cancelled] = await db`select state,checkpoint from ont_jobs where id=${job.id}`;
+  assert.equal(cancelled.state, "cancelled");
+  assert.equal(cancelled.checkpoint, 0);
+  const limited = await login(reviewer, west);
+  for (const action of ["base-page","ai-context","ai-preview","ai-history"])
+    await limited.call(action, model, 403);
+  pass("M9/M10 reader and source-restricted roles denied; reviewer can inspect history but cannot generate");
+  await limited.call("download", { ...model, asset: asset.id }, 403);
+  await limited.call(
+    "extract-preview",
+    { ...model, source, version: 1, template: { predicates: ["linked"] } },
+    403,
+  );
+  assert.equal((await limited.call("sources", model)).connections.length, 0);
+  await limited.p.goto(origin + "/ontology/integrations");
+  await limited.p.getByText("需要来源管理权限才能配置连接。").waitFor();
+  await a.p.goto(origin + "/ontology/integrations?node=" + left.id);
+  await a.p.getByRole("heading", { name: "第三方集成" }).waitFor();
+  assert.equal(await a.p.getByLabel("访问凭据").count(), 0);
+  await a.p.goto(origin + "/ontology");
+  pass(
+    "T38/T46 queued task cancelled at checkpoint zero, prior attachment and source access denied after revocation, connection hub role boundary",
+  );
+  const plan = await c.call("query-plan", { ...model, question: "总价" });
+  await a.call("team-grant", { ...r, denied: [left.row] });
+  await c.call("get", model, 401);
+  const renewed = await login(reader, west);
+  assert.equal((await renewed.call("get", model)).live.rows.length, 0);
+  await renewed.call(
+    "query-execute",
+    { ...model, trace: plan.trace, signature: plan.signature },
+    409,
+  );
+  await a.call("team-grant", { ...r, revision: r.revision + 1, denied: ["price"] });
+  const restricted = await login(reader, west);
+  assert.ok(!JSON.stringify((await restricted.call("get", model)).live).includes("price"));
+  await restricted.call("query-ask", { ...model, question: "总价" }, 403);
+  await a.call("team-grant", { ...r, revision: r.revision + 2, roles: [] });
+  await restricted.call("list", {}, 401);
+  const directory = await a.call("team-list");
+  assert.ok(directory.events.some((x) => x.action === "publish" && x.decision === "deny"));
+  assert.ok(directory.events.some((x) => x.action === "team-grant"));
+  await a.p.getByRole("button", { name: "成员与审计" }).click();
+  await a.p.getByText("审计记录", { exact: true }).waitFor();
+  await a.p.waitForTimeout(300);
+  await a.p.screenshot({ path: out + "team.png", fullPage: true });
+  await limited.p.goto(origin + "/ontology");
+  await limited.p.getByRole("button", { name: "退出", exact: true }).click();
+  await limited.p.getByRole("button", { name: "团队登录" }).waitFor();
+  await limited.call("list", {}, 401);
+  await db`update ont_sessions set expires=now()-interval '1 minute' where space_id=${east} and subject=${editor.id}`;
+  await d.call("list", {}, 401);
+  pass(
+    "T38 row + column exclusion, revision invalidation, grant audit, logout, role withdrawal and expired session",
+  );
+} finally {
+  await browser?.close();
+  if (app && app.exitCode === null) {
+    const done = once(app, "exit");
+    app.kill();
+    await done;
+  }
+  if (started) {
+    try {
+      docker("rm", "-f", keycloak);
+    } catch {}
+  }
+  try {
+    unlinkSync(fixture);
+  } catch {}
+  await db.end();
+}

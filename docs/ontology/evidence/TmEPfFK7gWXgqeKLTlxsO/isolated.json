@@ -1,0 +1,19 @@
+{
+  "started": "2026-12-15T05:06:29.189Z",
+  "node": "v24.24.0",
+  "steps": [
+    {
+      "label": "core-isolated",
+      "exitCode": 0,
+      "signal": null,
+      "ms": 33314,
+      "summary": [
+        "Test Files  2 passed (2)",
+        "Tests  23 passed (23)",
+        "Duration  32.17s (transform 6.26s, setup 1.27s, import 8.07s, tests 22.39s, environment 0ms)"
+      ]
+    }
+  ],
+  "build": "TmEPfFK7gWXgqeKLTlxsO",
+  "finished": "2026-12-15T05:07:02.507Z"
+}

@@ -632,7 +632,7 @@ describe("table summaries and grouping (real PGLite)", () => {
         for (const entry of await readdir(path.join(directory, relative), {
           withFileTypes: true,
         })) {
-          const name = path.join(relative, entry.name);
+          const name = path.posix.join(relative, entry.name);
           if (entry.isDirectory()) await walk(name);
           else files.set(name, await readFile(path.join(directory, name)));
         }

@@ -1,0 +1,23 @@
+{
+  "build": "J7X_DKtvWnuinO7e5CxZF",
+  "started": "2026-12-15T06:01:27.774Z",
+  "finished": "2026-12-15T06:06:39.736Z",
+  "engine": "msedge",
+  "database": "ont_pw_1884f861",
+  "stats": {
+    "startTime": "2026-12-15T06:01:30.775Z",
+    "duration": 308932.03400000004,
+    "expected": 39,
+    "skipped": 0,
+    "unexpected": 1,
+    "flaky": 1
+  },
+  "code": 1,
+  "failures": [
+    {
+      "file": "html-preview.spec.ts",
+      "title": "HTML preview keeps its iframe through fullscreen and pinned navigation",
+      "attempts": 2
+    }
+  ]
+}

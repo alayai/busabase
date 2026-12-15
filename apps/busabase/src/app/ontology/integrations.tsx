@@ -3,8 +3,10 @@ import type { Delta, Proposal } from "busabase-core/ontology/discovery";
 import type { Claim, Evidence, Suggestion } from "busabase-core/ontology/knowledge";
 import { propsOf } from "busabase-core/ontology/model";
 import { Download, FileSearch, Plus, RefreshCw, SearchCheck, Send } from "lucide-react";
+import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { type Info, request } from "./client";
+import { AiOptions, BaseSample, Provenance } from "./ai";
 import "./integrations.css";
 
 type Job = {
@@ -18,8 +20,9 @@ type Job = {
   until: string | null;
 };
 type Sources = {
+  aiModel:string|null;
   docs: { id: string; name: string }[];
-  connections: { id: string; name: string; kind: string; disabled: boolean; ready: boolean }[];
+  connections: { id: string; name: string; kind: string; disabled: boolean; ready: boolean; databaseName?: string }[];
   registry: { id: string; kind: string; configured: boolean; scopes: string[] }[];
   jobs: Job[];
 };
@@ -59,7 +62,7 @@ type Run = {
   locks: string[];
   ignored: string[];
 };
-type Props = { info: Info; discovery: boolean; reload: () => Promise<void>; dirty: boolean };
+type Props = { info: Info; discovery: boolean; reload: (message?:string) => Promise<void>; dirty: boolean };
 type Shared = Props & {
   data: Sources;
   refresh: () => Promise<void>;
@@ -75,8 +78,16 @@ const split = (s: string) =>
     .map((x) => x.trim())
     .filter(Boolean);
 const errors: Record<string, string> = {
+  AI_DISABLED:"本机 AI 未启用，请配置 ONTOLOGY_AI_MODEL",
+  AI_LIMIT:"请选择至多 12 类对象并缩短需求或文档片段",
+  AI_UNAVAILABLE:"本机 Ollama 不可用，请核对模型和服务状态",
+  AI_TIMEOUT:"推理超时，请缩小范围后重试",
+  AI_INVALID:"建议结构无效，请明确对象名、业务键和关联方向后重试",
+  AI_SCOPE:"建议引用了未提供的对象或属性，请按目录原名描述需求",
+  DOCUMENT_REQUIRED:"找不到可读片段，请核对文档、分块和起始位置",
   SCOPE_DENIED: "授权范围不足或来源已撤权",
   SOURCE_DISABLED: "来源已停用",
+  SOURCE_CHANGED: "扫描期间表内数据已变化，请重新扫描",
   SOURCE_UNAVAILABLE: "来源暂时无法访问",
   BAD_CONFIGURATION: "请检查服务端连接配置",
   COMPILING: "远端正在编译，请稍后重试",
@@ -194,8 +205,8 @@ function SourcePanel({ data, info, discovery, perform, refresh, notice, busy }: 
     discovery ? ["auto", "postgres"].includes(x.kind) : x.kind === "weknora",
   );
   const current = profiles.find((x) => x.id === profile);
-  const label =
-    current?.kind === "auto" ? "数据库 ID" : current?.kind === "postgres" ? "Schema" : "知识库 ID";
+  const label = current?.kind === "auto" ? "数据库名称" : current?.kind === "postgres" ? "Schema" : "知识库 ID";
+  const [catalog,setCatalog]=useState<{id:string;name:string}[]>([]);
   const add = () =>
     perform(async () => {
       let doc = scope;
@@ -228,7 +239,7 @@ function SourcePanel({ data, info, discovery, perform, refresh, notice, busy }: 
             <div key={c.id} className="oi-source">
               <strong>{c.name}</strong>
               <p>
-                {kinds[c.kind]} · {c.disabled ? "已停用" : c.ready ? "已配置" : "授权或配置不可用"}
+                {kinds[c.kind]} {c.databaseName} · {c.disabled ? "已停用" : c.ready ? "已配置" : "授权或配置不可用"}
               </p>
               <button
                 type="button"
@@ -266,8 +277,16 @@ function SourcePanel({ data, info, discovery, perform, refresh, notice, busy }: 
               <select
                 value={profile}
                 onChange={(e) => {
-                  choose(e.target.value);
+                  const selected = e.target.value;
+                  choose(selected);
                   pick("");
+                  setCatalog([]);
+                  if(profiles.some(p=>p.id===selected && p.kind==="auto")) {
+                    void perform(async()=>{
+                      const result=await request<{databases:{id:string;name:string}[]}>("auto-databases",{id,profile:selected});
+                      setCatalog(result.databases);
+                    });
+                  }
                 }}
               >
                 {discovery ? (
@@ -288,7 +307,7 @@ function SourcePanel({ data, info, discovery, perform, refresh, notice, busy }: 
                 {label}
                 <select value={scope} onChange={(e) => pick(e.target.value)}>
                   <option value="">选择授权范围</option>
-                  {current.scopes.map((s) => (
+                  {current.kind==="auto" ? catalog.map(db=><option key={db.id} value={db.id}>{db.name}</option>) : current.scopes.map((s) => (
                     <option key={s}>{s}</option>
                   ))}
                 </select>
@@ -342,11 +361,7 @@ function SourcePanel({ data, info, discovery, perform, refresh, notice, busy }: 
         )}
         <p>
           <small>
-            外部连接仅显示服务器允许的范围。
-            {!profiles.length &&
-              (discovery
-                ? "未启用 PostgreSQL 或 Auto-Ontology 外部连接。"
-                : "未启用 WeKnora 连接。")}
+            <Link href={"/ontology/integrations?node=" + encodeURIComponent(id)}>管理第三方集成 →</Link>
           </small>
         </p>
       </div>
@@ -898,7 +913,8 @@ function describeValue(v: unknown, model: Proposal["model"]) {
     return (node.abstract ? "抽象类型" : "对象") + (node.base ? " · 已绑定" : " · 待绑定");
   return "字段映射 " + Object.keys(node).length + " 项";
 }
-function Discovery({ info, dirty, perform, notice, reload, busy, data }: Shared) {
+function Discovery({ info, dirty, perform, reload, busy, data }: Shared) {
+  const [ai, enableAi] = useState(false);
   const { id, revision, pending } = info.model;
   const [bases, setBases] = useState<string[]>([]),
     [source, choose] = useState("base"),
@@ -908,23 +924,24 @@ function Discovery({ info, dirty, perform, notice, reload, busy, data }: Shared)
     [selected, select] = useState<string[]>([]),
     [locks, lock] = useState<string[]>([]),
     [ignored, ignore] = useState<string[]>([]);
-  const remote = data.connections.filter((x) => x.ready && ["postgres", "auto"].includes(x.kind));
+  const remote = data.connections.filter((x) => x.ready && !x.disabled && ["postgres", "auto"].includes(x.kind));
   const ready =
-    source === "base"
+    source === "none" ? ai : source === "base"
       ? !!bases.length
       : source === "file"
         ? !!file
         : remote.some((x) => x.id === source);
-  const scan = () =>
+  const scan = (input?:object) =>
     perform(async () => {
       if (source === "file" && file && file.size > 1000000) throw Error("TOO_LARGE");
       const r =
         source === "file"
           ? await request<Run>("import-preview", { id, revision, data: await file?.text(), name })
-          : await request<Run>("catalog-scan", {
+          : await request<Run>(ai?"ai-preview":"catalog-scan", {
               id,
               revision,
-              ...(source === "base" ? { bases } : { source }),
+              ...input,
+              ...(source === "base" ? { bases } : source==="none"?{}:{ source }),
             });
       set(r);
       select([]);
@@ -935,8 +952,7 @@ function Discovery({ info, dirty, perform, notice, reload, busy, data }: Shared)
     perform(async () => {
       await request("import-apply", { id, revision, run: preview?.run, selected, locks, ignored });
       set(undefined);
-      await reload();
-      notice("已采纳 " + selected.length + " 项至草稿。请检查数据映射与待绑定项，再提交审阅。");
+      await reload("已采纳 " + selected.length + " 项至草稿。请检查数据映射与待绑定项，再提交审阅。");
     });
   const report = preview?.report;
   const available = (d: Delta) =>
@@ -952,15 +968,20 @@ function Discovery({ info, dirty, perform, notice, reload, busy, data }: Shared)
         !preview && (
           <fieldset disabled={busy} className="on-card">
             <h3>选择建模依据</h3>
+            <label className="on-check">
+              <input type="checkbox" checked={ai} onChange={e=>{enableAi(e.target.checked);choose(e.target.checked?"none":"base");setBases([])}}/>
+              AI 自动建模
+            </label>
             <p>预览只比较来源与当前草稿。可以逐字段选择，缺失项保留本地定义。</p>
             <label>
               扫描或导入
               <select value={source} onChange={(e) => choose(e.target.value)}>
+                {ai && <option value="none">从需求和文档开始</option>}
                 <option value="base">工作区 Base 画像</option>
-                <option value="file">本地 JSON / YAML 文件</option>
+                {!ai && <option value="file">本地 JSON / YAML 文件</option>}
                 {remote.map((x) => (
                   <option value={x.id} key={x.id}>
-                    {kinds[x.kind]} · {x.name}
+                      {kinds[x.kind]} · {x.name}{x.databaseName ? " · " + x.databaseName : ""}
                   </option>
                 ))}
               </select>
@@ -980,6 +1001,8 @@ function Discovery({ info, dirty, perform, notice, reload, busy, data }: Shared)
                 ))}
               </div>
             )}
+            {source==="base" && info.sources.filter(b=>bases.includes(b.id)).map(b=>
+              <BaseSample key={b.id} base={b.id} id={id} name={b.name} perform={perform}/>)}
             {source === "file" && (
               <>
                 <label>
@@ -997,10 +1020,11 @@ function Discovery({ info, dirty, perform, notice, reload, busy, data }: Shared)
                 <p>支持 new-ontology/v1 与 Auto-Ontology 原生 YAML。Ossie 仅做识别与损失报告。</p>
               </>
             )}
-            <button className="primary" type="button" disabled={!ready} onClick={scan}>
+            {ai ? <AiOptions scope={JSON.stringify([id,source,bases,data.aiModel])} id={id} model={data.aiModel} connections={data.connections}
+              perform={perform} ready={ready} generate={scan}/> : <button className="primary" type="button" disabled={!ready} onClick={()=>scan()}>
               <SearchCheck size={15} />
               {source === "file" ? "预览文件" : "扫描并比较"}
-            </button>
+            </button>}
           </fieldset>
         )
       )}
@@ -1025,6 +1049,7 @@ function Discovery({ info, dirty, perform, notice, reload, busy, data }: Shared)
             </button>
           </div>
           <small>SHA-256 · {preview.hash}</small>
+          {report.ai && <Provenance id={id} ai={report.ai}/>}
           {report.loss.length > 0 && (
             <details open>
               <summary>损失与待确认项 · {report.loss.length}</summary>

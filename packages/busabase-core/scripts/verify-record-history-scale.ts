@@ -11,9 +11,20 @@ const main = async () => {
   process.chdir(
     path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../apps/busabase"),
   );
-  process.env.PG_DATABASE_URL = `pglite://${fixtureDir}/db`;
-  process.env.STORAGE_URL = `local:${fixtureDir}/storage?base_url=/api/storage`;
-  const [{ busabaseRouter }, { getDb, getPgliteClient }, tables, { runWithBusabaseContext }] =
+  const isolated = process.env.ONTOLOGY_HISTORY_TEST === "1";
+  if (isolated) {
+    const dbUrl = new URL(process.env.PG_DATABASE_URL ?? "");
+    const store = new URL(process.env.STORAGE_URL ?? "");
+    assert.equal(dbUrl.protocol, "postgresql:");
+    assert.equal(dbUrl.host, "127.0.0.1:15432");
+    assert.match(dbUrl.pathname, /^\/ont_pw_[a-f0-9]{8}$/);
+    assert.equal(store.host, "127.0.0.1:19000");
+    assert.equal(store.pathname, dbUrl.pathname.replaceAll("_", "-"));
+  } else {
+    process.env.PG_DATABASE_URL = `pglite://${fixtureDir}/db`;
+    process.env.STORAGE_URL = `local:${fixtureDir}/storage?base_url=/api/storage`;
+  }
+  const [{ busabaseRouter }, { getDb, closeDb }, tables, { runWithBusabaseContext }] =
     await Promise.all([
       import("../src/router"),
       import("../src/db"),
@@ -22,7 +33,6 @@ const main = async () => {
     ]);
   const client = createRouterClient(busabaseRouter);
   const db = await getDb();
-  const pglite = await getPgliteClient();
   const historyCount = 10_000;
   try {
     await runWithBusabaseContext({ actorId: "scale-reviewer", isSpaceManager: true }, async () => {
@@ -231,9 +241,12 @@ const main = async () => {
       for (let index = 1; index < historyCount; index++)
         assert(operations.has(`opr_scale_${key(index)}`));
       const results = {
-        method: "Synthetic rows cloned from a real router write; real PGlite/router reads",
-        fixtureDir,
-        databaseUrl: process.env.PG_DATABASE_URL,
+        method: isolated
+          ? "PostgreSQL router reads of synthetic history cloned from a real write"
+          : "Synthetic rows cloned from a real router write; real PGlite/router reads",
+        ...(isolated
+          ? { build: process.env.ONTOLOGY_BUILD_ID }
+          : { fixtureDir, databaseUrl: process.env.PG_DATABASE_URL }),
         baseSlug: base.slug,
         baseId: base.id,
         recordId: record.id,
@@ -265,7 +278,7 @@ const main = async () => {
         await writeFile(process.env.HISTORY_VERIFY_OUTPUT, `${JSON.stringify(results, null, 2)}\n`);
     });
   } finally {
-    await pglite.close();
+    await closeDb();
     if (process.env.HISTORY_KEEP_FIXTURE !== "1")
       await rm(fixtureDir, { recursive: true, force: true });
   }

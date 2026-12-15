@@ -1,0 +1,62 @@
+{
+  "build": "J7X_DKtvWnuinO7e5CxZF",
+  "count": 227,
+  "results": [
+    0,
+    0,
+    0
+  ],
+  "reports": [
+    {
+      "build": "J7X_DKtvWnuinO7e5CxZF",
+      "started": "2026-12-15T07:16:45.019Z",
+      "finished": "2026-12-15T07:29:42.371Z",
+      "engine": "msedge",
+      "database": "ont_pw_eb7289fd",
+      "stats": {
+        "startTime": "2026-12-15T07:16:49.488Z",
+        "duration": 772837.182,
+        "expected": 219,
+        "skipped": 0,
+        "unexpected": 0,
+        "flaky": 1
+      },
+      "code": 0,
+      "failures": []
+    },
+    {
+      "build": "J7X_DKtvWnuinO7e5CxZF",
+      "started": "2026-12-15T07:31:26.084Z",
+      "finished": "2026-12-15T07:32:40.468Z",
+      "engine": "msedge",
+      "database": "ont_pw_6b4abd39",
+      "stats": {
+        "startTime": "2026-12-15T07:31:26.966Z",
+        "duration": 73476.97600000001,
+        "expected": 4,
+        "skipped": 0,
+        "unexpected": 0,
+        "flaky": 0
+      },
+      "code": 0,
+      "failures": []
+    },
+    {
+      "build": "J7X_DKtvWnuinO7e5CxZF",
+      "started": "2026-12-15T07:33:08.593Z",
+      "finished": "2026-12-15T07:33:37.823Z",
+      "engine": "msedge",
+      "database": "ont_pw_ae4c0fd1",
+      "stats": {
+        "startTime": "2026-12-15T07:33:09.444Z",
+        "duration": 28358.369,
+        "expected": 3,
+        "skipped": 0,
+        "unexpected": 0,
+        "flaky": 0
+      },
+      "code": 0,
+      "failures": []
+    }
+  ]
+}

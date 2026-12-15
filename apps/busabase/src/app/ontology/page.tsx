@@ -30,12 +30,15 @@ import {
   SquareStack,
   Undo2,
 } from "lucide-react";
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { type Info, request, type Summary } from "./client";
 import { Designer, Mappings } from "./designer";
 import { Instances } from "./instances";
 import { Integrations } from "./integrations";
+import { AiHistory } from "./ai";
 import { Questions } from "./questions";
+import { type Account, TeamBar, TeamGate } from "./team";
 import { link, template } from "./templates";
 import "./workspace.css";
 
@@ -69,6 +72,21 @@ function download(name: string, data: Blob) {
   setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
 export default function Page() {
+  return (
+    <TeamGate>
+      {(account) => (
+        <Workspace
+          key={account ? [account.space, account.subject, account.revision].join("/") : "local"}
+          account={account}
+        />
+      )}
+    </TeamGate>
+  );
+}
+function Workspace({ account }: { account?: Account }) {
+  const permitted = (role: string) => !account || account.roles.includes(role);
+  const editor = permitted("modeler"),
+    reviewer = permitted("reviewer");
   const [list, setList] = useState<Summary[]>([]),
     [sources, setSources] = useState<Source[]>([]);
   const [info, setInfo] = useState<Info>(),
@@ -94,7 +112,7 @@ export default function Page() {
   const model = info?.model,
     locked = !!model?.pending,
     dirty = m !== model?.draft;
-  const draftKey = model ? "ontology.edit." + model.id + "." + model.revision : "";
+  const draftKey = model && !account ? "ontology.edit." + model.id + "." + model.revision : "";
   const current = info?.history[0],
     baseline = info?.history.find((v) => v.version === compare) ?? current;
   const [rightVersion, setRightVersion] = useState(0);
@@ -149,7 +167,8 @@ export default function Page() {
       pick(data.model.draft.concepts[0]?.id ?? "");
       setTab(0);
       reason("");
-      const cached = sessionStorage.getItem("ontology.edit." + id + "." + data.model.revision);
+      const cached =
+        !account && sessionStorage.getItem("ontology.edit." + id + "." + data.model.revision);
       if (cached && !data.model.pending) setM(JSON.parse(cached));
     }
   }
@@ -168,13 +187,16 @@ export default function Page() {
         );
         if (found) {
           await reload(found.id, true);
-          if (url.searchParams.has("node")) setTab(url.searchParams.has("evidence") ? 5 : 2);
+          if (url.searchParams.has("node"))
+            setTab(
+              url.searchParams.has("evidence") ? 5 : url.searchParams.has("discovery") ? 6 : 2,
+            );
         }
       }
     });
   }, []);
   useEffect(() => {
-    if (model && !locked) {
+    if (model && !locked && draftKey) {
       if (dirty) sessionStorage.setItem(draftKey, JSON.stringify(m));
       else sessionStorage.removeItem(draftKey);
     }
@@ -188,7 +210,7 @@ export default function Page() {
     });
   }
   function change(next: Model) {
-    if (locked || busy) return;
+    if (locked || busy || !editor) return;
     setPast([...past.slice(-39), m]);
     setFuture([]);
     setM(next);
@@ -256,7 +278,7 @@ export default function Page() {
       history.replaceState(null, "", "/ontology?open=" + item.namespace);
     }, "草稿已创建");
   return (
-    <main className="on-app">
+    <main className="on-app" data-team={!!account}>
       <header className="on-top">
         <button type="button" className="on-brand" onClick={() => open()}>
           <Network size={23} />
@@ -280,13 +302,28 @@ export default function Page() {
             </span>
           </>
         ) : (
-          <span className="on-badge">本地工作区</span>
+          <span className="on-badge">{account?.space ?? "本地工作区"}</span>
         )}
         <div className="on-spacer" />
-        <a href="/dashboard/local/home" target="_blank" rel="noreferrer">
-          <LayoutGrid size={16} />
-          Busabase 工作区 ↗
-        </a>
+        {permitted("source") && (
+          <Link
+            href={
+              model
+                ? "/ontology/integrations?node=" + encodeURIComponent(model.id)
+                : "/ontology/integrations"
+            }
+          >
+            第三方集成
+          </Link>
+        )}
+        {account ? (
+          <TeamBar account={account} />
+        ) : (
+          <a href="/dashboard/local/home" target="_blank" rel="noreferrer">
+            <LayoutGrid size={16} />
+            Busabase 工作区 ↗
+          </a>
+        )}
         <button
           type="button"
           title="刷新"
@@ -306,6 +343,13 @@ export default function Page() {
         <div className="on-nav">
           <nav>
             {tabs.map((t, i) => {
+              if (
+                !editor &&
+                !reviewer &&
+                ([1, 2].includes(i) ||
+                  ([5, 6].includes(i) && !permitted("source") && !permitted("export")))
+              )
+                return null;
               const Icon = icons[i];
               return (
                 <button
@@ -321,7 +365,7 @@ export default function Page() {
             })}
           </nav>
           <div className="on-spacer" />
-          {(tab < 3 || tab === 4 || tab === 7) && (
+          {editor && (tab < 3 || tab === 4 || tab === 7) && (
             <>
               <button
                 type="button"
@@ -455,6 +499,11 @@ export default function Page() {
               <div className="on-kicker">工作区　 /　 业务本体</div>
               <h1>本体库</h1>
               <p>定义业务对象，连接数据表，沿着关系查找记录。</p>
+              {permitted("source") && (
+                <Link className="outline" href="/ontology/integrations">
+                  连接 Auto-Ontology 和 WeKnora <ArrowRight size={15} />
+                </Link>
+              )}
             </div>
             <div className="on-stats">
               {[
@@ -525,7 +574,7 @@ export default function Page() {
                 </div>
               ))}
             </div>
-            <div className="on-card on-start">
+            <div hidden={!editor} className="on-card on-start">
               <h2>新建本体</h2>
               <label>
                 本体名称
@@ -595,11 +644,11 @@ export default function Page() {
           {tab === 0 && (
             <Designer
               m={m}
-              scope={model.id}
+              scope={account ? account.subject + "." + model.id : model.id}
               selected={selected}
               pick={pick}
               change={change}
-              locked={locked || busy}
+              locked={locked || busy || !editor}
               connect={connect}
             />
           )}
@@ -660,6 +709,7 @@ export default function Page() {
                       ? "定义与已审版本一致"
                       : "此草稿尚未认证 · 需通过校验与人工审阅"}
                   </p>
+                  <AiHistory key={model.id+"-"+model.revision} id={model.id}/>
                   <div className="on-heading">
                     <h3>变更对比 · {diff.length} 项</h3>
                     <select
@@ -764,9 +814,15 @@ export default function Page() {
                         <button
                           type="button"
                           className="primary"
-                          disabled={busy || !!compare || !!rightVersion}
+                          disabled={busy || !!compare || !!rightVersion || !reviewer}
                           onClick={() => {
-                            if (confirm("以本地管理员身份确认审阅并发布？"))
+                            if (
+                              confirm(
+                                account
+                                  ? "确认独立复核并发布？"
+                                  : "以本地管理员身份确认审阅并发布？",
+                              )
+                            )
                               run("publish", { cr: model.pending }, "版本已发布");
                           }}
                         >
@@ -831,7 +887,8 @@ export default function Page() {
                     </>
                   )}
                   <p className="on-hint">
-                    本地模式允许本人复核。恢复只创建新草稿，保留原表和业务记录。
+                    {account ? "团队模式需另一名成员复核。" : "本地模式允许本人复核。"}
+                    恢复只创建新草稿，保留原表和业务记录。
                   </p>
                 </div>
                 <div className="on-card">
@@ -917,10 +974,20 @@ export default function Page() {
               discovery={tab === 6}
               info={info}
               dirty={dirty}
-              reload={() => reload(model.id)}
+              reload={async (message) => {
+                await reload(model.id);
+                if(message) setMsg(message);
+              }}
             />
           )}
-          {tab === 3 && <Instances key={model.id + "-" + model.active} info={info} run={run} />}
+          {tab === 3 && (
+            <Instances
+              key={model.id + "-" + model.active}
+              info={info}
+              run={run}
+              readOnly={!permitted("record")}
+            />
+          )}
           {tab === 4 && (
             <div className="on-content">
               <div className="on-heading">

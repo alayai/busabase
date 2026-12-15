@@ -188,7 +188,15 @@ export class LocalStorage implements IStorage {
   async deleteObject(key: string): Promise<void> {
     const filePath = path.join(this.rootDir, key);
     try {
-      await unlink(filePath);
+      try {
+        await unlink(filePath);
+      } catch (error) {
+        // Windows reports EPERM for directories. Preserve real permission errors.
+        if ((error as NodeJS.ErrnoException).code === "EPERM" &&
+          (await stat(filePath).catch(() => null))?.isDirectory())
+          throw Object.assign(new Error("EISDIR: cannot unlink a directory"), { code:"EISDIR",cause:error });
+        throw error;
+      }
     } catch (error) {
       if (
         typeof error === "object" &&
@@ -305,7 +313,7 @@ export class LocalStorage implements IStorage {
       for (const file of files) {
         if (!file.isDirectory() && PRIVATE_OBJECT_TEMP_FILE.test(file.name)) continue;
         const resPath = path.join(dir, file.name);
-        const relPath = path.relative(this.rootDir, resPath);
+        const relPath = path.relative(this.rootDir, resPath).split(path.sep).join("/");
 
         if (file.isDirectory()) {
           await walk(resPath);

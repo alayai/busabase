@@ -1,5 +1,7 @@
 import "server-only";
-import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import {sourceAllowed,teamMode,teamScope} from "./team"
+import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { evidenceWindow, generate, localModel } from "./ai";
 import { storage } from "openlib/storage";
 import { z } from "zod";
 import type { DbInstance } from "../../db";
@@ -8,14 +10,19 @@ import { mergeChangeRequest, reviewChangeRequest } from "../../logic/cr-lifecycl
 import { assertNodePermission, buildNodeVisibilityCondition } from "../../logic/node-acl";
 import { createDoc } from "../doc/handlers";
 import { decide, sourceFor, visibleEvidence } from "./assertions";
-import { scanBases, scanPostgres } from "./catalog";
+import { previewBase, scanBases, scanPostgres } from "./catalog";
+import { catalogAccess, connectionInput, openConnection, sealConnection } from "./connection-secret";
 import {
+  autoDatabases,
+  autoProfile,
   configured,
+  directSource,
   hash,
   probeKnowledge,
   readSegment,
   registry,
   remoteModel,
+  resolveProfile,
   SourceError,
   signature,
   unavailable,
@@ -37,8 +44,15 @@ import {
 
 const id = z.string().trim().min(1).max(150);
 const action = z.enum([
+  "ai-context",
+  "base-page",
+  "ai-preview",
+  "ai-history",
   "sources",
   "source-add",
+  "source-connect",
+  "auto-databases",
+  "auto-connect",
   "source-probe",
   "source-toggle",
   "doc-create",
@@ -60,9 +74,21 @@ const params = z
   .object({
     id,
     action,
+    after:id.optional(),
+    goal: z.string().trim().min(1).max(1200).optional(),
+    consent: z.literal(true).optional(),
+    evidence: z.strictObject({
+      source: id, document:id.optional(), chunk:id.optional(),
+      start:z.number().int().min(0).max(180000).default(0),
+      fingerprint:z.string().length(64).optional(),
+    }).optional(),
     source: id.optional(),
     name: z.string().trim().max(100).optional(),
     config: sourceInput.optional(),
+    connection: connectionInput.optional(),
+    access: catalogAccess.optional(),
+    profile: id.optional(),
+    database: z.string().trim().min(1).max(128).optional(),
     disabled: z.boolean().optional(),
     template: templateSchema.optional(),
     key: id.optional(),
@@ -114,12 +140,26 @@ async function checkDoc(db: DbInstance, doc: string, space: string) {
     );
   if (!n) unavailable("SCOPE_DENIED");
 }
-export async function integrate(db: DbInstance, item: Item, actor: string, raw: unknown) {
+export async function integrate(db: DbInstance, item: Item, actor: string, raw: unknown, signal?:AbortSignal) {
   const q = params.parse(raw),
     { space, id: modelId } = item,
     o = { space, modelId, actor };
   const sourceWhere = and(eq(ontSources.space, space), eq(ontSources.modelId, modelId));
   switch (q.action) {
+    case "base-page":
+      if(q.bases?.length!==1) fail("请选择一张工作区表");
+      return previewBase(q.bases[0],q.after);
+    case "ai-context":
+      if (!q.evidence) fail("请先选择文档来源");
+      return evidenceWindow(db,modelId,q.evidence);
+    case "ai-history": {
+      const rows=await db.select({run:ontImports.id,createdAt:ontImports.createdAt,
+        ai:sql<NonNullable<Proposal["ai"]>>`${ontImports.report}->'ai'`})
+        .from(ontImports).where(and(eq(ontImports.space,space),eq(ontImports.modelId,modelId),
+          eq(ontImports.status,"applied"),sql`${ontImports.source} like 'ai/%'`))
+        .orderBy(desc(ontImports.createdAt)).limit(10);
+      return rows.filter(r=>r.ai?.applied);
+    }
     case "sources": {
       const docs = await db
         .select({ id: nodes.id, name: nodes.name })
@@ -134,7 +174,7 @@ export async function integrate(db: DbInstance, item: Item, actor: string, raw: 
           ),
         );
       const sources = await db.select().from(ontSources).where(sourceWhere);
-      const connections = sources.map((s) => {
+      const connections = sources.filter(s=>sourceAllowed(s.id)).map((s) => {
         let ready = true;
         try {
           const c = configured(s);
@@ -142,9 +182,17 @@ export async function integrate(db: DbInstance, item: Item, actor: string, raw: 
         } catch {
           ready = false;
         }
-        return { id: s.id, name: s.name, kind: s.kind, disabled: !!s.disabled, ready };
+        let settings;
+        if (!teamMode() && typeof s.config.sealed === "string") {
+          try {
+            const {endpoint, tenant, scope, auth} = openConnection(s.config.sealed, JSON.stringify([space, modelId, s.id]));
+            settings = {endpoint, tenant, scope, auth};
+          } catch { ready = false; }
+        }
+        return { id: s.id, name: s.name, kind: s.kind, disabled: !!s.disabled, ready, settings, databaseName: s.config.databaseName };
       });
-      return { docs, connections, registry: registry(), jobs: await listJobs(db, o) };
+      const manage=!teamMode()||teamScope()?.roles.includes("source")
+      return { aiModel:localModel(), docs:manage?docs:[], connections, registry:manage?registry():[], jobs: (await listJobs(db,o)).filter(j=>sourceAllowed(String(j.source))) };
     }
     case "doc-create": {
       if (!q.data?.trim() || q.data.length > 180000 || !q.name)
@@ -153,14 +201,73 @@ export async function integrate(db: DbInstance, item: Item, actor: string, raw: 
         slug: "evidence-" + crypto.randomUUID(),
         name: q.name,
         body: q.data,
-        visibility: "private",
+        visibility: teamMode()?"workspace":"private",
       });
       if (!doc.materialized) fail("文档等待审批");
       return { doc: doc.node.id };
     }
+    case "auto-databases":
+    case "auto-connect": {
+      if (q.profile) {
+        if (q.action !== "auto-databases" || q.source || q.access) fail("请选择一个服务端连接");
+        return {databases:await autoDatabases(autoProfile(q.profile))};
+      }
+      if (teamMode() || process.env.ONTOLOGY_LOCAL !== "1") fail("请选择服务端连接");
+      const previous = q.source ? await sourceFor(db, modelId, q.source) : undefined;
+      let access = q.access;
+      if (previous) {
+        if (previous.kind !== "auto" || typeof previous.config.sealed !== "string")
+          return unavailable("SCOPE_DENIED");
+        const saved = openConnection(previous.config.sealed, JSON.stringify([space,modelId,previous.id]));
+        if (access && (saved.endpoint !== access.endpoint || saved.auth !== access.auth))
+          return unavailable("SCOPE_DENIED");
+        access ??= catalogAccess.parse({endpoint:saved.endpoint,auth:saved.auth,token:saved.token});
+      }
+      if(!access) return unavailable("SCOPE_DENIED");
+      const databases = await autoDatabases({...access,kind:"auto",id:"direct",scopes:[],credentialRef:"",tenant:"",timeout:10000});
+      if(q.action==="auto-databases") return {databases};
+      const selected = databases.find(x=>x.id===q.database);
+      if(!selected || !q.name) return unavailable("AUTO_SCOPE_INVALID");
+      const value = connectionInput.parse({...access,kind:"auto",scope:selected.id});
+      const config = directSource(value);
+      const sig=signature(config);
+      const source=hash([space,modelId,sig]);
+      const saved={...config,signature:sig,databaseName:selected.name,sealed:sealConnection(value,JSON.stringify([space,modelId,source]))};
+      const sourceName=q.name;
+      await db.transaction(async tx=>{
+        if(previous){
+          const [current] = await tx.select().from(ontSources).where(and(sourceWhere,eq(ontSources.id,previous.id))).for("update");
+          if (!current || current.disabled || current.config.sealed!==previous.config.sealed) fail("连接已变化，请刷新后重试");
+          if(previous.id!==source){
+            const [existing] = await tx.select().from(ontSources).where(and(sourceWhere,eq(ontSources.id,source)));
+            if(existing&&!existing.disabled) fail("该数据库已经添加，请直接使用已有连接");
+            await tx.update(ontSources).set({disabled:new Date()}).where(and(sourceWhere,eq(ontSources.id,previous.id)));
+          }
+        }
+        await tx.insert(ontSources).values({id:source,space,modelId,kind:"auto",name:sourceName,config:saved})
+          .onConflictDoUpdate({target:ontSources.id,set:{name:sourceName,config:saved,disabled:null}});
+      });
+      return {source, databaseName:selected.name};
+    }
+    case "source-connect": {
+      if (teamMode() || process.env.ONTOLOGY_LOCAL !== "1") fail("团队空间请使用管理员配置的服务端连接");
+      if (!q.name || !q.connection) fail("请填写连接名称、服务地址、授权范围和凭据");
+      const value = q.connection;
+      if (value.kind === "auto") fail("请从数据库列表选择数据库");
+      const config = directSource(value);
+      const signatureValue = signature(config);
+      const source = hash([space, modelId, signatureValue]);
+      const sealed = sealConnection(value, JSON.stringify([space, modelId, source]));
+      const saved = {...config, signature: signatureValue, sealed};
+      await db.insert(ontSources).values({id:source, space, modelId, kind:value.kind, name:q.name, config:saved})
+        .onConflictDoUpdate({target:ontSources.id, set:{name:q.name, config:saved}});
+      return {source};
+    }
     case "source-add": {
       const c = sourceInput.parse(q.config);
       if (!q.name) fail("请填写来源名称");
+      const selected = c.kind==="auto" ? (await autoDatabases(resolveProfile(c))).find(x=>x.id===c.database) : undefined;
+      if (c.kind==="auto" && !selected) return unavailable("AUTO_SCOPE_INVALID");
       if (c.kind === "doc") await checkDoc(db, c.doc, space);
       const sig = safe(() => signature(c));
       const source = hash([space, modelId, sig]);
@@ -172,9 +279,9 @@ export async function integrate(db: DbInstance, item: Item, actor: string, raw: 
           space,
           kind: c.kind,
           name: q.name,
-          config: { ...c, signature: sig },
+          config: { ...c, signature: sig, databaseName: selected?.name },
         })
-        .onConflictDoUpdate({ target: ontSources.id, set: { name: q.name } });
+        .onConflictDoUpdate({ target: ontSources.id, set: { name: q.name, ...(selected ? {config:{...c,signature:sig,databaseName:selected.name}} : {}) } });
       return { source };
     }
     case "source-toggle": {
@@ -219,6 +326,19 @@ export async function integrate(db: DbInstance, item: Item, actor: string, raw: 
       if (c.kind === "doc") {
         await readSegment(s, { chunk: c.doc, document: c.doc });
         return { capability: "RustFS 原文可读" };
+      }
+      if (c.kind==="auto") {
+        const catalog=await autoDatabases(resolveProfile(c));
+        const selected=catalog.find(db=>db.id===c.database);
+        if (!selected) return unavailable("AUTO_SCOPE_INVALID");
+        try {
+          const { report } = await discover(db, item, s.id);
+          return { capability: "只读目录可用 · " + report.model.concepts.length + " 个对象", databaseName:selected.name };
+        } catch(error) {
+          if (error instanceof SourceError && error.code === "COMPILING")
+            return { capability: selected.name + " 目录可读，远端模型正在编译，暂不可扫描", compiling:true };
+          throw error;
+        }
       }
       const { report } = await discover(db, item, s.id);
       return { capability: "只读目录可用 · " + report.model.concepts.length + " 个对象" };
@@ -277,7 +397,7 @@ export async function integrate(db: DbInstance, item: Item, actor: string, raw: 
       return { cr: record.cr };
     }
     default:
-      return exchange(db, item, o, q);
+      return exchange(db, item, o, q, signal);
   }
 }
 
@@ -318,7 +438,7 @@ async function storeArtifact(item: Item, content: string) {
   if (!bytes.equals(Buffer.from(await storage.getObject(key)))) fail("RustFS 交换文件回读不一致");
   return digest;
 }
-async function exchange(db: DbInstance, item: Item, o: Owner, q: Params) {
+async function exchange(db: DbInstance, item: Item, o: Owner, q: Params, signal?:AbortSignal) {
   const { space, modelId } = o;
   const scope = and(
     eq(ontImports.space, space),
@@ -357,9 +477,22 @@ async function exchange(db: DbInstance, item: Item, o: Owner, q: Params) {
       eq(ontCatalogs.source, source),
     );
   }
-  if (q.action === "import-preview" || q.action === "catalog-scan") {
+  if (q.action === "import-preview" || q.action === "catalog-scan" || q.action === "ai-preview") {
     let source: string, report: Proposal, artifact: string;
-    if (q.action === "import-preview") {
+    if (q.action === "ai-preview") {
+      if (!q.goal || q.consent!==true || (q.bases && q.source)) fail("请确认发送范围并填写建模需求");
+      const bases = q.bases ? [...new Set(q.bases)].sort() : undefined;
+      const origin = bases ? "base/"+hash(bases) : q.source;
+      const catalog=origin ? {source:origin,...await discover(db,item,origin,bases)} : undefined;
+      const context=q.evidence?await evidenceWindow(db,modelId,q.evidence):undefined;
+      if (context && q.evidence?.fingerprint!==hash(context.evidence)) fail("证据已变化，请重新预览原文");
+      report=await generate(q.goal,catalog,context,signal);
+      source="ai/"+hash([origin??"",context?.evidence.source??""]);
+      artifact=hash([report.ai,report.model]);
+      await assertNodePermission(modelId,"write");
+      if (origin && !bases) await sourceFor(db,modelId,origin);
+      if (context) await sourceFor(db,modelId,context.evidence.source);
+    } else if (q.action === "import-preview") {
       const text = q.data ?? "";
       report = safe(() => readModel(text, "file/" + (q.name || "native")));
       source = "file/" + (q.name || report.origin || report.format);
@@ -372,7 +505,7 @@ async function exchange(db: DbInstance, item: Item, o: Owner, q: Params) {
       ({ report, artifact } = await discover(db, item, source, bases));
     }
     if (validate(report.model).some((x) => x.code === "DUPLICATE_ID")) fail("来源中包含重复标识");
-    const [catalog] = await db.select().from(ontCatalogs).where(catalogScope(source));
+    const [catalog] = await db.select().from(ontCatalogs).where(catalogScope(report.ai?.catalog?.source??source));
     const { baseline = empty, locks = [], ignored = [] } = catalog ?? {};
     const changes = safe(() => compareModels(baseline, item.draft, report.model, locks, ignored));
     const run = crypto.randomUUID();
@@ -385,7 +518,18 @@ async function exchange(db: DbInstance, item: Item, o: Owner, q: Params) {
   if (!preview || preview.revision !== item.revision || preview.report.blocked)
     fail("预览已失效或格式仅支持识别");
   const { source, report } = preview;
-  if (!source.startsWith("file/")) {
+  if (source.startsWith("ai/")) {
+    const ai=report.ai;
+    if (!ai) fail("缺失建模记录，请重新生成");
+    if (ai.catalog) {
+      const fresh=await discover(db,item,ai.catalog.source,report.bases);
+      if (fresh.artifact!==ai.catalog.digest) fail("来源目录已更新，请重新生成");
+    }
+    if (ai.evidence) {
+      const current=await evidenceWindow(db,modelId,ai.evidence);
+      if (hash(current.evidence)!==hash(ai.evidence)) fail("原文已变化，请重新生成");
+    }
+  } else if (!source.startsWith("file/")) {
     const fresh = await discover(db, item, source, report.bases);
     if (fresh.artifact !== preview.hash) fail("来源目录已更新，请重新扫描");
   }
@@ -404,9 +548,15 @@ async function exchange(db: DbInstance, item: Item, o: Owner, q: Params) {
       .for("update");
     if (!locked) fail("草稿已更新，请重新预览");
     if (!source.includes("/")) await sourceFor(tx as unknown as DbInstance, modelId, source, true);
-    const [run] = await tx.update(ontImports).set({ status: "applied" }).where(scope).returning();
+    if (source.startsWith("ai/") && report.ai) {
+      const refs=[report.ai.evidence?.source, report.bases?undefined:report.ai.catalog?.source];
+      for (const ref of refs) if(ref) await sourceFor(tx as unknown as DbInstance,modelId,ref,true);
+      report.ai.applied={actor:o.actor,paths:[...new Set(q.selected)],revision:item.revision+1};
+    }
+    const [run] = await tx.update(ontImports).set({ status: "applied", report }).where(scope).returning();
     if (!run) fail("预览已经关闭");
-    const [catalog] = await tx.select().from(ontCatalogs).where(catalogScope(source));
+    const catalogSource=report.ai?.catalog?.source??source;
+    const [catalog] = await tx.select().from(ontCatalogs).where(catalogScope(catalogSource));
     const baseline = catalog?.baseline ?? empty;
     const changes = safe(() => compareModels(baseline, item.draft, report.model, [], []));
     const allowed = new Set(changes.map((c) => c.path)),
@@ -425,7 +575,7 @@ async function exchange(db: DbInstance, item: Item, o: Owner, q: Params) {
     const values = { baseline: updated.baseline, locks, ignored, updatedAt: new Date() };
     await tx
       .insert(ontCatalogs)
-      .values({ id: crypto.randomUUID(), space, modelId, source, ...values })
+      .values({ id: crypto.randomUUID(), space, modelId, source:catalogSource, ...values })
       .onConflictDoUpdate({
         target: [ontCatalogs.space, ontCatalogs.modelId, ontCatalogs.source],
         set: values,

@@ -1,0 +1,78 @@
+{
+  "build": "TmEPfFK7gWXgqeKLTlxsO",
+  "started": "2026-12-15T05:21:09.535Z",
+  "finished": "2026-12-15T05:45:23.461Z",
+  "engine": "msedge",
+  "database": "ont_pw_eb3385bb",
+  "stats": {
+    "startTime": "2026-12-15T05:21:10.824Z",
+    "duration": 1452597.543,
+    "expected": 201,
+    "skipped": 12,
+    "unexpected": 12,
+    "flaky": 2
+  },
+  "code": 1,
+  "failures": [
+    {
+      "file": "airapp-runtimes.spec.ts",
+      "title": "runs a Python AirApp end to end, on the engine that can host it",
+      "attempts": 2
+    },
+    {
+      "file": "airapp-security-headers.spec.ts",
+      "title": "AirApp dashboard responses allow only configured Buda frame ancestors",
+      "attempts": 2
+    },
+    {
+      "file": "database-detail-scroll.spec.ts",
+      "title": "Table and Gallery can jump between numbered record pages",
+      "attempts": 2
+    },
+    {
+      "file": "date-field-timezone.spec.ts",
+      "title": "London reads the same deadlines in its own time, and is told when the day differs",
+      "attempts": 2
+    },
+    {
+      "file": "doc-editor.spec.ts",
+      "title": "image block uploads a file as a real Asset, and deleting it removes both",
+      "attempts": 2
+    },
+    {
+      "file": "drive-background-upload.spec.ts",
+      "title": "Drive upload leaves the dialog, survives SPA navigation, and refreshes on return",
+      "attempts": 2
+    },
+    {
+      "file": "drive-background-upload.spec.ts",
+      "title": "Drive upload can be cancelled before it creates a Change Request",
+      "attempts": 2
+    },
+    {
+      "file": "drive-background-upload.spec.ts",
+      "title": "Drive retry keeps successful children and submits one immediate Change Request",
+      "attempts": 2
+    },
+    {
+      "file": "drive-bulk-actions.spec.ts",
+      "title": "Drive selection deduplicates folders and children and downloads one structured ZIP",
+      "attempts": 2
+    },
+    {
+      "file": "drive-file-actions.spec.ts",
+      "title": "Drive previews an uploaded SVG as an image, not as source",
+      "attempts": 2
+    },
+    {
+      "file": "html-preview.spec.ts",
+      "title": "HTML preview keeps its iframe through fullscreen and pinned navigation",
+      "attempts": 2
+    },
+    {
+      "file": "relation-picker.spec.ts",
+      "title": "recognize members and attachments in a compact target-table picker",
+      "attempts": 2
+    }
+  ]
+}

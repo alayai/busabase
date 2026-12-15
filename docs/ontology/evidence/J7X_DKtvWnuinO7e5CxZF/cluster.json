@@ -1,0 +1,34 @@
+{
+  "start": "2026-12-15T03:30:18.484Z",
+  "image": "rustfs/rustfs:1.0.5",
+  "topology": "4 containers x 1 disk on one Docker host",
+  "checks": [
+    "PASS initial cross-node reads and writes",
+    "PASS anonymous denial, signed read then expiry",
+    "PASS one node stopped, 8 existing objects verified, 12 new writes and 20 reads",
+    "PASS restarted node, 20/20 SHA-256 verified on four endpoints"
+  ],
+  "hashes": {
+    "files/0": "7467b39e959668113194ae911832dada11c855b73a1fe13c50d525b8e8a363c7",
+    "files/1": "7031c4a502124d579b8f17abea78eb24c825197134f2dd75131b630dcf51a27d",
+    "files/2": "eec8c85e022833efa8c109f60372fa67ab3664c4657d8fe878b6f7beb43d1088",
+    "files/3": "702be3aa1b5749b6f3a520c8f3724af5b867cb2312b3811a9dcc55816e6c52bc",
+    "files/4": "478f091151d295c0d4c011963382c9825fa57691c644007e410360e93fb70336",
+    "files/5": "84e1bf6e124994c7b6381467175248aca77226fcb0506702acfa21f09f1186ae",
+    "files/6": "0a8d30bc0c2dea2ce90658bb7528a925d8a49d0115901f2804162aae8b502b07",
+    "files/7": "c0867a66a6ddfd1173e705d46f6eaa5ed585fa9658a87c61eca8794176006d6d",
+    "files/8": "a2e89e851697d7901bd8d16e38f622a82beb4133bfbfe7382546cf9036ff82cf",
+    "files/9": "0f121b3e8097f34aaca962ebf9bca62858c712145bd8e179bf42a96d36fc7f27",
+    "files/10": "d468e1fc38c3bf7b40307a7b8ad85d4c0bfc9bdab7b119cd87987f0ec416fd58",
+    "files/11": "6a2135707865959c363a7458e49fe0aea45ef454d11d4674c31c3c1044918275",
+    "files/12": "b956765f78326d9f4f460b9d3fd146abf56ea4a6024b996a57a9fa853f39248e",
+    "files/13": "176a7c4926b85be2267fe6e9c387c48e79b4a7c338d8f51fa88dd8c17e4a48b2",
+    "files/14": "61929ecac6822a32853e34a7f1e274866e8552626c1ee531a5cb42f388002756",
+    "files/15": "7d253a6b85a03bb5f2062af487e0b4dc0c564e6e17a6003052362ef86a7e300a",
+    "files/16": "5012462dcdb9a409d5072fac404ae4747a4092ec613793ca290c9dbd038908c7",
+    "files/17": "e2198ed9f72a07f7bf465554b222fb6806bce005f39614704e9dba1e79cd9b1c",
+    "files/18": "08202c01183cb58c7ba0fe4591afc8e0fdd38a18493ae6d6635d5721d13615fb",
+    "files/19": "9af7840a3b12ac9af4bc0840ba19cb238087dc65200a8adcf49eff6273d8d4d4"
+  },
+  "end": "2026-12-15T03:31:17.487Z"
+}

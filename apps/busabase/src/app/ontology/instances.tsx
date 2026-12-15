@@ -12,12 +12,15 @@ import { useState } from "react";
 import type { Info } from "./client";
 export function Instances({
   info,
+  readOnly = false,
   run,
 }: {
+  readOnly?: boolean;
   info: Info;
   run: (action: string, params: object) => Promise<boolean>;
 }) {
   const [type, setType] = useState(""),
+    [page, setPage] = useState(0),
     [selected, setSelected] = useState(""),
     [search, setSearch] = useState("");
   const [values, setValues] = useState<Record<string, unknown>>({}),
@@ -25,14 +28,14 @@ export function Instances({
     [key, setKey] = useState("");
   const m = info.history[0]?.body;
   const rows = info.live.rows;
-  if (!m?.concepts.some((c) => c.base))
+  if (!m?.concepts.some((c) => !c.abstract))
     return (
       <div className="on-empty">
         <h3>尚无可用数据表</h3>
         <p>请在「数据映射」中绑定或生成表，然后提交审阅并发布。</p>
       </div>
     );
-  const types = m.concepts.filter((c) => c.base);
+  const types = m.concepts.filter((c) => !c.abstract);
   const c = types.find((x) => x.id === type) || types[0],
     props = propsOf(m, c);
   const current = rows.find((r) => r.id === selected);
@@ -55,6 +58,7 @@ export function Instances({
   }
   function open(r: Row) {
     setType(r.concept);
+    setPage(0);
     setSelected(r.id);
     setValues(r.values);
     setSearch("");
@@ -76,7 +80,10 @@ export function Instances({
         <input
           placeholder="搜索当前表"
           value={search}
-          onChange={(e) => setSearch(e.target.value)}
+          onChange={(e) => {
+            setPage(0);
+            setSearch(e.target.value);
+          }}
         />
         {base && (
           <a href={"/dashboard/local/base/" + base.slug} target="_blank" rel="noreferrer">
@@ -86,7 +93,7 @@ export function Instances({
         <button
           type="button"
           className="primary"
-          disabled={!base}
+          disabled={readOnly}
           onClick={() => {
             setSelected("new");
             setKey(crypto.randomUUID());
@@ -114,6 +121,7 @@ export function Instances({
             className={c === x ? "current" : ""}
             onClick={() => {
               setType(x.id);
+              setPage(0);
               setSelected("");
               setSearch("");
             }}
@@ -152,7 +160,7 @@ export function Instances({
               </tr>
             </thead>
             <tbody>
-              {list.map((r) => (
+              {list.slice(page * 50, (page + 1) * 50).map((r) => (
                 <tr key={r.id} className={current === r ? "current" : ""} onClick={() => open(r)}>
                   {props.map((p) => (
                     <td key={p.id}>{String(r.values[p.id] ?? "—")}</td>
@@ -166,6 +174,21 @@ export function Instances({
               ))}
             </tbody>
           </table>
+          {list.length > 50 && (
+            <div className="on-line">
+              <button type="button" disabled={page === 0} onClick={() => setPage(page - 1)}>
+                上一页
+              </button>
+              {page + 1} / {Math.ceil(list.length / 50)}
+              <button
+                type="button"
+                disabled={(page + 1) * 50 >= list.length}
+                onClick={() => setPage(page + 1)}
+              >
+                下一页
+              </button>
+            </div>
+          )}
           {!list.length && (
             <div className="on-empty">
               <p>暂无匹配的{c.label}记录</p>
@@ -175,87 +198,90 @@ export function Instances({
         {selected && (
           <div className="on-card">
             <h3>
-              {current ? "编辑" : "新增"}
+              {readOnly ? "查看" : current ? "编辑" : "新增"}
               {c.label}
             </h3>
-            {props.map((p) => (
-              <label htmlFor={"instance-" + p.id} key={p.id}>
-                {p.label}
-                {p.unit && " (" + p.unit + ")"}
-                {(p.required || p.key) && " *"}
-                {p.kind === "select" ? (
-                  <select
-                    id={"instance-" + p.id}
-                    aria-label={p.label + (p.required || p.key ? " *" : "")}
-                    value={String(values[p.id] ?? "")}
-                    onChange={(e) => setValues({ ...values, [p.id]: e.target.value || null })}
-                  >
-                    <option value="">请选择</option>
-                    {p.choices.map((v) => (
-                      <option key={v} value={v}>
-                        {v}
-                      </option>
-                    ))}
-                  </select>
-                ) : p.kind === "checkbox" ? (
-                  <input
-                    id={"instance-" + p.id}
-                    type="checkbox"
-                    checked={!!values[p.id]}
-                    onChange={(e) => setValues({ ...values, [p.id]: e.target.checked })}
-                  />
-                ) : (
-                  <input
-                    id={"instance-" + p.id}
-                    type={p.kind}
-                    value={String(values[p.id] ?? "")}
-                    onChange={(e) =>
-                      setValues({
-                        ...values,
-                        [p.id]:
-                          e.target.value === ""
-                            ? null
-                            : p.kind === "number"
-                              ? Number(e.target.value)
-                              : e.target.value,
-                      })
-                    }
-                  />
-                )}
-              </label>
-            ))}
-            {m.relations
-              .filter((r) => r.from === c.id)
-              .map((r) => (
-                <label key={r.id}>
-                  {r.label}
-                  {!!r.min && " *"}
-                  <select
-                    aria-label={r.label + (r.min ? " *" : "")}
-                    multiple={r.many}
-                    value={r.many ? idsOf(values[r.id]) : String(values[r.id] ?? "")}
-                    onChange={(e) =>
-                      setValues({
-                        ...values,
-                        [r.id]: r.many
-                          ? [...e.target.selectedOptions].map((o) => o.value)
-                          : e.target.value || null,
-                      })
-                    }
-                  >
-                    {!r.many && <option value="">请选择</option>}
-                    {rows
-                      .filter((x) => x.concept === r.to)
-                      .map((x) => (
-                        <option key={x.id} value={x.id}>
-                          {show(x)}
+            <fieldset disabled={readOnly}>
+              {props.map((p) => (
+                <label htmlFor={"instance-" + p.id} key={p.id}>
+                  {p.label}
+                  {p.unit && " (" + p.unit + ")"}
+                  {(p.required || p.key) && " *"}
+                  {p.kind === "select" ? (
+                    <select
+                      id={"instance-" + p.id}
+                      aria-label={p.label + (p.required || p.key ? " *" : "")}
+                      value={String(values[p.id] ?? "")}
+                      onChange={(e) => setValues({ ...values, [p.id]: e.target.value || null })}
+                    >
+                      <option value="">请选择</option>
+                      {p.choices.map((v) => (
+                        <option key={v} value={v}>
+                          {v}
                         </option>
                       ))}
-                  </select>
+                    </select>
+                  ) : p.kind === "checkbox" ? (
+                    <input
+                      id={"instance-" + p.id}
+                      type="checkbox"
+                      checked={!!values[p.id]}
+                      onChange={(e) => setValues({ ...values, [p.id]: e.target.checked })}
+                    />
+                  ) : (
+                    <input
+                      id={"instance-" + p.id}
+                      type={p.kind}
+                      value={String(values[p.id] ?? "")}
+                      onChange={(e) =>
+                        setValues({
+                          ...values,
+                          [p.id]:
+                            e.target.value === ""
+                              ? null
+                              : p.kind === "number"
+                                ? Number(e.target.value)
+                                : e.target.value,
+                        })
+                      }
+                    />
+                  )}
                 </label>
               ))}
+              {m.relations
+                .filter((r) => r.from === c.id)
+                .map((r) => (
+                  <label key={r.id}>
+                    {r.label}
+                    {!!r.min && " *"}
+                    <select
+                      aria-label={r.label + (r.min ? " *" : "")}
+                      multiple={r.many}
+                      value={r.many ? idsOf(values[r.id]) : String(values[r.id] ?? "")}
+                      onChange={(e) =>
+                        setValues({
+                          ...values,
+                          [r.id]: r.many
+                            ? [...e.target.selectedOptions].map((o) => o.value)
+                            : e.target.value || null,
+                        })
+                      }
+                    >
+                      {!r.many && <option value="">请选择</option>}
+                      {rows
+                        .filter((x) => x.concept === r.to)
+                        .map((x) => (
+                          <option key={x.id} value={x.id}>
+                            {show(x)}
+                          </option>
+                        ))}
+                    </select>
+                  </label>
+                ))}
+            </fieldset>
             <div className="on-line">
               <button
+                disabled={readOnly}
                 type="button"
                 className="primary"
                 onClick={async () => {
@@ -272,6 +298,7 @@ export function Instances({
                 <button
                   type="button"
                   title="归档记录"
+                  disabled={readOnly}
                   onClick={async () => {
                     if (confirm("将记录移至回收站？") && (await run("delete", payload)))
                       setSelected("");

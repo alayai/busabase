@@ -1,0 +1,15 @@
+{
+  "build": "J7X_DKtvWnuinO7e5CxZF",
+  "details": [
+    {
+      "file": "query-load-acceptance.spec.ts",
+      "title": "a 360-operation proposal keeps comments, approval, merge and refreshed records usable",
+      "first": "Error: expect(page).toHaveURL(expected) failed\n\nExpected pattern: /\\/base\\/green-scope-1797319695961/\nReceived string:  \"http://127.0.0.1:15431/dashboard/local/inbox/crqmxodqp53eb1dszi\"\nTimeout: 15000ms\n\nCall log:\n  - Expect \"toHaveURL\" with timeout 15000ms\n    19 × unexpected va",
+      "line": 220,
+      "attempts": [
+        "failed",
+        "passed"
+      ]
+    }
+  ]
+}

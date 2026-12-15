@@ -58,6 +58,7 @@ export async function request<T = unknown>(
     body: JSON.stringify({ ...body, action }),
   });
   const result = await response.json().catch(() => ({ error: "服务不可用 · " + response.status }));
+  if(response.status===401)window.dispatchEvent(new Event("ontology-logout"))
   if (!response.ok) throw new Error(result.error);
   return result;
 }

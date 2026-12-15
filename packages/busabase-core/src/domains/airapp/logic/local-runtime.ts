@@ -1,6 +1,6 @@
 import "server-only";
 
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import net from "node:net";
@@ -187,13 +187,22 @@ async function* runCommand(
   const child: ChildProcess = spawn(argv[0], argv.slice(1), {
     cwd: workdir,
     env: { ...env, npm_config_cache: path.join(workdir, ".npm-cache"), ...extraEnv },
-    detached: true,
+    detached: process.platform !== "win32",
+    windowsHide: true,
   });
 
   // Negative pid = "the whole process group". Guarded because the group is
   // gone the moment the leader exits, and racing that is normal, not an error.
   const killProcessGroup = () => {
     if (child.pid === undefined) return;
+    if (process.platform === "win32") {
+      if (child.exitCode !== null || child.signalCode !== null) return;
+      const result = spawnSync("taskkill.exe", ["/PID", String(child.pid), "/T", "/F"], {
+        windowsHide: true, stdio: "ignore", timeout: 5000,
+      });
+      if (result.status !== 0) child.kill();
+      return;
+    }
     try {
       process.kill(-child.pid, "SIGKILL");
     } catch {
@@ -323,7 +332,12 @@ export async function* runAirAppLocal(
   // find that interpreter without either command naming the path. Resolved
   // against this run's workdir here; the descriptor deliberately doesn't know
   // where runs land on disk.
-  const pathPrefix = plan.pathPrepend.map((entry) => path.join(workdir, entry));
+  const windowsPython = process.platform === "win32" && plan.runtime === "python";
+  const pythonDefaults = getRuntimeDescriptor("python").defaults(new Set(Object.keys(input.files)));
+  const useVenv = windowsPython && plan.install === pythonDefaults.install;
+  const pathPrefix = plan.pathPrepend.map((entry) =>
+    path.join(workdir, windowsPython && entry === ".venv/bin" ? ".venv/Scripts" : entry),
+  );
   const extraEnv: Record<string, string> = {
     ...airAppRuntimeEnv(input.engine),
     PORT: String(port),
@@ -335,7 +349,10 @@ export async function* runAirAppLocal(
   // Everything else needs the number in the command line itself — uvicorn reads
   // `--port`, not the environment, and silently binds 8000 otherwise.
   const installCommand = substitutePort(plan.install, port);
-  const startCommand = substitutePort(plan.start, port);
+  const startCommand = substitutePort(
+    windowsPython && plan.start === pythonDefaults.start
+      ? plan.start.replace(/^python3 /, useVenv ? ".venv/Scripts/python.exe " : "python.exe ")
+      : plan.start, port);
 
   // The command generator currently running, so the `finally` below can close
   // it. Abandoning an async generator does NOT run its `finally`: when the
@@ -354,16 +371,27 @@ export async function* runAirAppLocal(
     // the reviewer reading these logs did not write the app.
     yield { type: "log", line: `[busabase] ${plan.explanation}\n` };
 
-    yield { type: "log", line: `$ ${installCommand}\n` };
-    const installGen = runCommand(installCommand, workdir, signal, extraEnv);
-    activeCommand = installGen;
-    let installResult = await installGen.next();
-    while (!installResult.done) {
-      yield { type: "log", line: installResult.value };
-      installResult = await installGen.next();
-    }
-    if (signal?.aborted) {
-      return;
+    // Only translate the built-in install command. Author overrides are
+    // passed to the normal tokenizer without adding a platform shell.
+    const installs = useVenv ? [
+      "python.exe -m venv .venv",
+      ".venv/Scripts/python.exe -m pip install " +
+        (Object.hasOwn(input.files, "requirements.txt") ? "-r requirements.txt" : "-e ."),
+    ] : [installCommand];
+    for (const install of installs) {
+      yield { type: "log", line: `$ ${install}\n` };
+      const installGen = runCommand(install, workdir, signal, extraEnv);
+      activeCommand = installGen;
+      let installResult = await installGen.next();
+      while (!installResult.done) {
+        yield { type: "log", line: installResult.value };
+        installResult = await installGen.next();
+      }
+      if (signal?.aborted) return;
+      if (useVenv && installResult.value !== 0) {
+        yield { type:"error",message:"Python environment setup failed" };
+        return;
+      }
     }
     yield { type: "installed" };
 

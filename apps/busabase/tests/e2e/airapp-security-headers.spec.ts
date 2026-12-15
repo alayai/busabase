@@ -18,8 +18,9 @@ test("AirApp dashboard responses allow only configured Buda frame ancestors", as
   expect(contentSecurityPolicy).toContain("default-src 'self'");
   expect(contentSecurityPolicy).toContain("base-uri 'none'");
   expect(contentSecurityPolicy).toContain("object-src 'none'");
-  expect(contentSecurityPolicy).toContain(
-    "frame-ancestors https://dev.buda.im https://buda.im http://localhost:3040",
-  );
+  const ancestors=contentSecurityPolicy.split(";").map(s=>s.trim()).find(s=>s.startsWith("frame-ancestors "));
+  expect(ancestors).toBe(process.env.ONTOLOGY_PRODUCTION_TEST==="1"
+    ? "frame-ancestors https://dev.buda.im https://buda.im"
+    : "frame-ancestors https://dev.buda.im https://buda.im http://localhost:3040");
   expect(contentSecurityPolicy).not.toContain("frame-ancestors *");
 });

@@ -53,6 +53,9 @@ importers:
       busabase-cli:
         specifier: workspace:*
         version: link:../busabase-cli
+      jose:
+        specifier: 6.2.3
+        version: 6.2.3
       ts7-i18n:
         specifier: workspace:*
         version: link:../../packages/ts7-i18n

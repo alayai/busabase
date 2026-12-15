@@ -1,0 +1,18 @@
+{
+  "started": "2026-12-15T04:15:20.137Z",
+  "node": "v24.24.0",
+  "steps": [
+    {
+      "label": "core-retry",
+      "exitCode": 0,
+      "signal": null,
+      "ms": 62787,
+      "summary": [
+        "Test Files  13 passed (13)",
+        "Tests  91 passed (91)",
+        "Duration  61.84s (transform 7.68s, setup 3.05s, import 19.57s, tests 98.10s, environment 1ms)"
+      ]
+    }
+  ],
+  "finished": "2026-12-15T04:16:22.927Z"
+}

@@ -1,0 +1,41 @@
+{
+  "started": "2026-12-15T06:14:13.240Z",
+  "node": "v24.24.0",
+  "steps": [
+    {
+      "label": "web-suite",
+      "exitCode": 0,
+      "signal": null,
+      "ms": 89568,
+      "summary": [
+        "Test Files  39 passed (39)",
+        "Tests  200 passed (200)",
+        "Duration  89.07s (transform 8.43s, setup 0ms, import 5.95s, tests 167.02s, environment 3ms)"
+      ]
+    },
+    {
+      "label": "core-suite",
+      "exitCode": 0,
+      "signal": null,
+      "ms": 2289389,
+      "summary": [
+        "Test Files  771 passed | 15 skipped (786)",
+        "Tests  8052 passed | 48 skipped (8100)",
+        "Duration  2287.24s (transform 51.97s, setup 146.63s, import 828.79s, tests 3220.49s, environment 105.45s)"
+      ]
+    },
+    {
+      "label": "core-isolated",
+      "exitCode": 0,
+      "signal": null,
+      "ms": 42185,
+      "summary": [
+        "Test Files  2 passed (2)",
+        "Tests  23 passed (23)",
+        "Duration  36.49s (transform 5.44s, setup 981ms, import 7.23s, tests 27.64s, environment 0ms)"
+      ]
+    }
+  ],
+  "build": "J7X_DKtvWnuinO7e5CxZF",
+  "finished": "2026-12-15T06:54:34.388Z"
+}

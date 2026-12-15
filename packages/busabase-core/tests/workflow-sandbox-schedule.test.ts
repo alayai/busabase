@@ -16,12 +16,14 @@ import { ensureReady } from "../src/logic/seed";
 const MIGRATIONS_CWD = path.resolve(__dirname, "../../../apps/busabase");
 
 let dataDir = "";
+const previousStorage = process.env.STORAGE_URL;
 let originalCwd = "";
 
 beforeAll(async () => {
   originalCwd = process.cwd();
   process.chdir(MIGRATIONS_CWD);
   dataDir = await mkdtemp(path.join(os.tmpdir(), "busabase-sandbox-schedule-db-"));
+  process.env.STORAGE_URL = `local:${path.join(dataDir, "storage")}?base_url=/uploads`;
   process.env.PG_DATABASE_URL = `pglite://${dataDir}`;
   await ensureReady();
 }, 120_000);
@@ -29,6 +31,8 @@ beforeAll(async () => {
 afterAll(async () => {
   process.chdir(originalCwd);
   delete process.env.PG_DATABASE_URL;
+  if(previousStorage===undefined)delete process.env.STORAGE_URL;
+  else process.env.STORAGE_URL=previousStorage;
   if (dataDir) await rm(dataDir, { recursive: true, force: true });
 });
 

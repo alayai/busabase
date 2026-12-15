@@ -1,0 +1,67 @@
+{
+  "build": "4zxvCDjehhKaNdSxfP1Fh",
+  "started": "2026-12-15T09:36:29.734Z",
+  "model": "qwen2.5:3b",
+  "services": {
+    "postgres": true,
+    "rustfs": true,
+    "ollama": true,
+    "weknora": "trial",
+    "auto": "existing connection, read-only"
+  },
+  "checks": [
+    {
+      "name": "真实 Git 合并记录入库，RustFS 回读，拒绝越权表、缺少确认及错误原文摘要",
+      "origin": "busabase@d5414594eab3d763ab5d4abf4365eed94ecef30c",
+      "records": 10,
+      "first": "4cff3ddc39c76ea263c489af024411653c543df8 Merge pull request #129 from busabase/release/v1.6.0"
+    },
+    {
+      "name": "Edge 真实 Ollama 目录与文档联合建模，预览未写草稿",
+      "elapsedMs": 10519,
+      "model": "qwen2.5:3b",
+      "changes": 6,
+      "metrics": 1,
+      "inputHash": "15c2d519d54cfcebeb438b3cfa5fe9ab677d33fcdc0aba7c4c32dfbb182ca770",
+      "outputHash": "87445648b4f796aa2d7d88e7a1eab66020d5cbc7bc90990e74115bbbce597686"
+    },
+    {
+      "name": "来源停用、重放及未发布查询被拒绝，Edge 核对原文、校验、提交、审阅并发布 v1",
+      "accepted": 6,
+      "rows": 10,
+      "metric": "请求总数"
+    },
+    {
+      "name": "Edge 事实双阶段复核，发布后问答、回查及撤权",
+      "claim": "合并请求 PR129 → 对应 → 代码提交 4cff3ddc",
+      "directLinks": 1,
+      "citations": 1,
+      "trace": "1d17fab1-f022-4736-b68d-f1011797f056",
+      "edge": "159.0.4402.55"
+    },
+    {
+      "name": "WeKnora 真实分块和本机 AI 从零建模，测试数据正负事实、跨文档拒绝、审批及撤权",
+      "probe": "知识库可读 · 图关闭",
+      "chunkDigest": "d2ed24648e3a669d9c6815ae8ed86c8062060195926ff9c39889ffe71b66e27c",
+      "objects": [
+        "物料",
+        "质量问题"
+      ],
+      "relation": "涉及",
+      "citations": 1
+    },
+    {
+      "name": "5001 行合成数据，真实表分页、来源变更拦截、目录画像、跨批校验及发布版计数",
+      "elapsedMs": 711,
+      "count": 5001
+    },
+    {
+      "name": "Auto-Ontology 已登记连接只读扫描，未写日常模型，未发送给 AI",
+      "objects": 2
+    },
+    {
+      "name": "completed"
+    }
+  ],
+  "finished": "2026-12-15T09:37:47.756Z"
+}

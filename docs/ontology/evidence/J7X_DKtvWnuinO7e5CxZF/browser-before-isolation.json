@@ -1,0 +1,23 @@
+{
+  "build": "J7X_DKtvWnuinO7e5CxZF",
+  "started": "2026-12-15T06:15:39.057Z",
+  "finished": "2026-12-15T06:33:26.968Z",
+  "engine": "msedge",
+  "database": "ont_pw_cb2fc818",
+  "stats": {
+    "startTime": "2026-12-15T06:15:40.079Z",
+    "duration": 1066862.206,
+    "expected": 221,
+    "skipped": 5,
+    "unexpected": 1,
+    "flaky": 0
+  },
+  "code": 1,
+  "failures": [
+    {
+      "file": "inbox-request-counts.spec.ts",
+      "title": "Home uses the review-only count and keeps the Inbox badge current",
+      "attempts": 2
+    }
+  ]
+}

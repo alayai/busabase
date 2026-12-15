@@ -1,0 +1,15 @@
+{
+  "build": "J7X_DKtvWnuinO7e5CxZF",
+  "tested": "2026-12-15T06:02:19.141Z",
+  "provider": "HTTP fixtures",
+  "browser": "Edge",
+  "autoScope": "west",
+  "checks": [
+    "credential rotation",
+    "encrypted storage",
+    "tenant selection",
+    "disable and re-enable",
+    "navigate to discovery",
+    "no secrets in response"
+  ]
+}

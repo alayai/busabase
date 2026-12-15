@@ -42,6 +42,7 @@ import {
 } from "./model";
 import { queryActions, queryRequest } from "./query-service";
 import { ontAssets, ontChecks, ontEvents, ontModels, ontVersions } from "./schema";
+import { can, restrictRows, sourceAllowed, teamMode, teamScope } from "./team";
 export const input = z
   .object({
     action: z.enum([
@@ -118,7 +119,7 @@ async function provision(model: Model, namespace: string) {
         slug,
         name: c.label,
         description: "ontology/" + namespace + "/" + c.id,
-        visibility: "private",
+        visibility: teamMode() ? "workspace" : "private",
         fields: propsOf(m, c).map((p) => ({
           name: p.label,
           slug: p.id,
@@ -204,6 +205,17 @@ export async function handle(raw: unknown, signal?: AbortSignal): Promise<unknow
         ),
       )
       .orderBy(desc(ontModels.createdAt));
+    const account = teamScope();
+    if (account) {
+      const elevated = account.roles.some((r) => ["modeler", "reviewer", "source"].includes(r));
+      return {
+        models: result
+          .filter((x) => can(account.models, x.id) && (elevated || (x.active && !x.archived)))
+          .map((x) => (elevated ? x : { ...x, pending: null, revision: 0 })),
+        sources:
+          elevated && account.models.includes("*") && !account.denied.length ? await catalog() : [],
+      };
+    }
     return { models: result, sources: await catalog() };
   }
   if (q.action === "create") {
@@ -221,7 +233,7 @@ export async function handle(raw: unknown, signal?: AbortSignal): Promise<unknow
         slug: namespace,
         name: q.name,
         createdBy: actor,
-        metadata: { visibility: "private" },
+        metadata: { visibility: teamMode() ? "workspace" : "private" },
       });
       await initializeNodeAcl(tx as unknown as DbInstance, space, nid, parent, actor);
       await tx
@@ -238,8 +250,11 @@ export async function handle(raw: unknown, signal?: AbortSignal): Promise<unknow
     .where(and(scope, eq(nodes.spaceId, space), isNull(nodes.deletedAt)));
   if (!item || (item.node.archivedAt && q.action !== "unarchive")) fail("本体不存在或已归档");
   const { model, node } = item;
-  await assertNodePermission(q.id, "write");
-  if (q.action === "integration") return integrate(db, model, actor, raw);
+  await assertNodePermission(
+    q.id,
+    teamMode() && ["get", "download", "export-model"].includes(header.action) ? "read" : "write",
+  );
+  if (q.action === "integration") return integrate(db, model, actor, raw, signal);
   const current = () => {
     if (q.revision !== model.revision) fail("草稿已更新，请刷新后比较。未覆盖其他修改。");
   };
@@ -254,6 +269,67 @@ export async function handle(raw: unknown, signal?: AbortSignal): Promise<unknow
           .where(and(eq(requests.id, model.pending), eq(requests.spaceId, space)))
       : [];
     const active = history.find((v) => v.version === model.active);
+    const account = teamScope();
+    if (
+      account &&
+      (!account.roles.some((r) => ["modeler", "reviewer"].includes(r)) || account.denied.length)
+    ) {
+      const sourceOnly =
+        account.roles.includes("source") &&
+        !account.roles.some((r) => ["reader", "record", "modeler", "reviewer"].includes(r));
+      if (!active && !sourceOnly) fail("没有可见的发布版");
+      const body = structuredClone(
+        !sourceOnly && active ? active.body : ({ concepts: [], relations: [] } as Model),
+      );
+      const live =
+        active && !sourceOnly ? await inspect(db, active.body) : { rows: [], issues: [] };
+      const denied = new Set(account.denied);
+      const blocked = new Set(
+        body.concepts
+          .filter((c) => denied.has(c.id) || c.props.some((p) => p.key && denied.has(p.id)))
+          .map((c) => c.id),
+      );
+      body.concepts = body.concepts
+        .filter((c) => !blocked.has(c.id))
+        .map((c) => ({
+          ...c,
+          base: "",
+          mapping: {},
+          props: c.props.filter((p) => !denied.has(p.id)),
+        }));
+      body.relations = body.relations.filter(
+        (r) => !denied.has(r.id) && !blocked.has(r.from) && !blocked.has(r.to),
+      );
+      if (denied.size) {
+        body.measures = [];
+        body.paths = [];
+      }
+      body.attachments = body.attachments?.filter((a) => sourceAllowed(a.id));
+      const visible = restrictRows(
+        body,
+        live.rows.filter((r) => !blocked.has(r.concept)),
+      );
+      return {
+        model: { ...model, pending: null, revision: 0, restoredFrom: null, draft: body },
+        name: node.name,
+        history:
+          active && !sourceOnly ? [{ ...active, body, message: "", cr: "", reviewer: "" }] : [],
+        pending: null,
+        sources: [],
+        live: {
+          rows: visible,
+          issues: live.issues.length
+            ? [{ at: "", code: "RESTRICTED", message: "数据需要复核" }]
+            : [],
+        },
+        assets: body.attachments?.map((a) => ({ ...a, state: "ready", size: 0 })) ?? [],
+        checks: [],
+        events: [],
+        decisions: [],
+        draftDigest: "",
+        activeDigest: "",
+      };
+    }
     const live = active ? await inspect(db, active.body) : { rows: [], issues: [] };
     const assets = await db
       .select({
@@ -286,9 +362,9 @@ export async function handle(raw: unknown, signal?: AbortSignal): Promise<unknow
       name: node.name,
       history,
       pending,
-      sources: await catalog(),
+      sources: account && !account.models.includes("*") ? [] : await catalog(),
       live,
-      assets,
+      assets: assets.filter((a) => sourceAllowed(a.id)),
       checks,
       events,
       decisions,

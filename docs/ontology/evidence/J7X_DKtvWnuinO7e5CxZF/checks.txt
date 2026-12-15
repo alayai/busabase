@@ -1,0 +1,8 @@
+Build J7X_DKtvWnuinO7e5CxZF · 2026-12-15T06:02:26.305Z
+PASS T30/T31 PO1+PO2=150000 minor (not 250000), 3 line proofs, 12/01 excluded, mixed currencies clarify, 1/2 + 1/1 pooled to 2/3, empty unknown
+PASS T32/T35 signed plan replay, tampering, expiry, cancellation, six MCP tools, denial audit and scoped Web parity
+PASS Edge plan, answer, source recheck, certification, draft preview, mobile width
+PASS 50 questions round 1 50/50, 3949ms, local parser, zero model calls
+PASS 50 questions round 2 50/50, 12192ms, local parser, zero model calls
+PASS 50 questions round 3 50/50, 11179ms, local parser, zero model calls
+PASS T32/T33/T34 source removal, missing proof, liability refused, old record head + version rejected, removed edge no longer derives, same-value orders counted, certification reset

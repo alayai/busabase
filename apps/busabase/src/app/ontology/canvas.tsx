@@ -11,7 +11,7 @@ import {
   ReactFlow,
 } from "@xyflow/react";
 import { type Model, propsOf } from "busabase-core/ontology/model";
-import { Box, KeyRound } from "lucide-react";
+import { Box, KeyRound, Layers } from "lucide-react";
 import { useState } from "react";
 import "@xyflow/react/dist/style.css";
 import { kinds } from "./templates";
@@ -66,37 +66,65 @@ export function Canvas({
     JSON.parse(localStorage.getItem(key) || "{}"),
   );
   const [epoch, setEpoch] = useState(0);
-  const nodes: Card[] = model.concepts.map((c, i) => ({
-    type: "concept",
-    id: c.id,
-    position: positions[c.id] ?? { x: (i % 2) * 345, y: Math.floor(i / 2) * 255 },
-    data: {
-      title: c.label,
-      active: c.id === current,
-      bound: !!c.base,
-      properties: propsOf(model, c).map((p) => ({
-        id: p.id,
-        name: p.label,
-        key: p.key,
-        kind: kinds[p.kind],
-      })),
-    },
-  }));
-  const edges = model.relations.map((r) => ({
-    id: r.id,
-    source: r.from,
-    target: r.to,
-    label: r.label + " · " + (r.oneToOne ? "1:1" : r.many ? "N:N" : "N:1"),
-    markerEnd: { type: MarkerType.ArrowClosed, color: "#377e75" },
-    style: { stroke: r.id === current ? "#e57b37" : "#439689", strokeWidth: 2 },
-    labelStyle: { fill: "#124f44", fontSize: 12 },
-    labelBgStyle: { fill: "#e8f5f1" },
-    labelBgBorderRadius: 5,
-  }));
+  const [limit, expand] = useState(20);
+  const chosen = model.relations.find((r) => r.id === current);
+  const visible = new Set([
+    ...model.concepts.slice(0, limit).map((c) => c.id),
+    current,
+    chosen?.from,
+    chosen?.to,
+  ]);
+  const nodes: Card[] = model.concepts
+    .filter((c) => visible.has(c.id))
+    .map((c, i) => ({
+      type: "concept",
+      id: c.id,
+      position: positions[c.id] ?? {
+        x: (i % (model.concepts.length > 20 ? 5 : 2)) * 345,
+        y:
+          Math.floor(i / (model.concepts.length > 20 ? 5 : 2)) *
+          Math.max(
+            255,
+            110 + Math.max(...model.concepts.map((c) => propsOf(model, c).length)) * 29,
+          ),
+      },
+      data: {
+        title: c.label,
+        active: c.id === current,
+        bound: !!c.base,
+        properties: propsOf(model, c).map((p) => ({
+          id: p.id,
+          name: p.label,
+          key: p.key,
+          kind: kinds[p.kind],
+        })),
+      },
+    }));
+  const edges = model.relations
+    .filter((r) => visible.has(r.from) && visible.has(r.to))
+    .map((r) => ({
+      id: r.id,
+      source: r.from,
+      target: r.to,
+      label: r.label + " · " + (r.oneToOne ? "1:1" : r.many ? "N:N" : "N:1"),
+      markerEnd: { type: MarkerType.ArrowClosed, color: "#377e75" },
+      style: { stroke: r.id === current ? "#e57b37" : "#439689", strokeWidth: 2 },
+      labelStyle: { fill: "#124f44", fontSize: 12 },
+      labelBgStyle: { fill: "#e8f5f1" },
+      labelBgBorderRadius: 5,
+    }));
   return (
     <div className="on-canvas">
       <ReactFlow
-        key={epoch + "-" + model.concepts.length}
+        key={
+          epoch +
+          "-" +
+          model.concepts.length +
+          "-" +
+          limit +
+          (model.concepts.length > 20 ? current : "")
+        }
+        onlyRenderVisibleElements={model.concepts.length > 20}
         nodes={nodes}
         edges={edges}
         nodeTypes={nodeTypes}
@@ -120,6 +148,17 @@ export function Canvas({
         <Background color="#b3c9c5" gap={20} />
         <Controls showInteractive={false} />
       </ReactFlow>
+      {nodes.length < model.concepts.length && (
+        <button
+          type="button"
+          className="outline"
+          style={{ position: "absolute", top: 12, left: 12, zIndex: 5 }}
+          onClick={() => expand(limit + 20)}
+        >
+          <Layers size={15} />
+          展开更多 · {nodes.length}/{model.concepts.length}
+        </button>
+      )}
       <button
         type="button"
         className="on-reset"

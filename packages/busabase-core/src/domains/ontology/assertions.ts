@@ -32,6 +32,7 @@ import {
   ontSources,
   ontVersions,
 } from "./schema";
+import { assertColumns, assertCurrent, restrictRows, sourceAllowed } from "./team";
 
 export type Candidate = typeof candidates.$inferSelect;
 type Operation = typeof ops.$inferSelect;
@@ -63,7 +64,8 @@ export async function activeModel(db: DbInstance, modelId: string, version?: num
     fail("需要当前发布版本，请重新抽取");
   const { rows, issues } = await inspect(db, live.body);
   if (issues.length) fail("需先修复已发布的数据映射");
-  return { ...live, rows };
+  assertColumns(live.body);
+  return { ...live, rows: restrictRows(live.body, rows) };
 }
 export async function sourceFor(db: DbInstance, modelId: string, source: string, lock = false) {
   const query = db
@@ -78,7 +80,8 @@ export async function sourceFor(db: DbInstance, modelId: string, source: string,
       ),
     );
   const [s] = lock ? await query.for("share") : await query;
-  if (!s) return unavailable("SOURCE_DISABLED");
+  if (!s || !sourceAllowed(source)) return unavailable("SOURCE_DISABLED");
+  if (!lock) await assertCurrent();
   configured(s);
   return s;
 }
@@ -140,6 +143,7 @@ export async function visibleEvidence(
   let hidden = false;
   for (const { c, review, assertion } of found.slice(0, 500)) {
     signal?.throwIfAborted();
+    if (!sourceAllowed(c.sourceId)) continue;
     const key = hash([c.sourceId, c.evidence.document, c.evidence.chunk]);
     if (!cache.has(key)) {
       if (cache.size >= budget) {
@@ -373,6 +377,7 @@ export async function mergeAssertion(db: DbInstance, op: Operation, commit: Comm
   if (
     !vote ||
     vote.reviewerId === "system:auto-merge" ||
+    (process.env.ONTOLOGY_TEAM === "1" && vote.reviewerId === commit.author) ||
     vote.visibleOperationHeads[op.id] !== commit.id
   )
     fail("需要明确审阅事实");

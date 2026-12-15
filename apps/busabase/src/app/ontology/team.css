@@ -1,0 +1,55 @@
+.ont-login {
+  max-width: 380px;
+  margin: auto;
+  padding: 14vh 24px 32px;
+}
+.ont-team {
+  position: fixed;
+  inset: 0;
+  z-index: 500;
+  background: #f8fbfb;
+  padding: 24px max(18px, calc((100% - 1100px) / 2));
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.ont-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 40%) minmax(0, 1fr);
+  gap: 32px;
+  padding: 24px 0;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 24px;
+}
+.ont-columns section:first-child button {
+  display: flex;
+  align-items: flex-start;
+  flex-direction: column;
+  width: 100%;
+  white-space: normal;
+  margin-top: 8px;
+  text-align: left;
+}
+.ont-team .on-line h3 {
+  white-space: nowrap;
+}
+.ont-team summary {
+  padding: 8px 0;
+  font-size: 14px;
+}
+.ont-roles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+}
+.on-app[data-team="true"] a[href^="/dashboard/"],
+.on-app .on-start[hidden] {
+  display: none;
+}
+@media (max-width: 740px) {
+  .ont-columns {
+    grid-template-columns: 1fr;
+  }
+  .on-app[data-team="true"] .on-top {
+    flex-wrap: wrap;
+  }
+}

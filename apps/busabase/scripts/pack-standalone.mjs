@@ -351,7 +351,7 @@ async function repairPackage(targetDir, sourceDir, needed, direct = false) {
     });
     copied = true;
     repairCopies++;
-    console.log(`pack-standalone: repair ${relative(standaloneRoot, targetDir)} from ${sourceDir}`);
+    console.log(`pack-standalone: repair ${relative(standaloneRoot, targetDir).replaceAll("\\", "/")} from ${sourceDir}`);
   }
 
   const manifest = JSON.parse(readFileSync(resolve(sourceDir, "package.json"), "utf8"));

@@ -1,0 +1,30 @@
+{
+  "build": "TmEPfFK7gWXgqeKLTlxsO",
+  "node": "v24.24.0",
+  "archive": ".tmp/releases/TmEPfFK7gWXgqeKLTlxsO/new-ontology-TmEPfFK7gWXgqeKLTlxsO-win-x64.zip",
+  "archiveSha256": "48f0170db58802af4bd9401b43bc30ebd22e985a060e38d9148242fd891dcf6f",
+  "hashes": {
+    "accept.json": "726a35842d7063274fe205d5ffba58c34e21a9786f3a398ec1d3e5a922730eaa",
+    "application.json": "0a9cf49b9a168c3d6a81f4f4648258098bb64682af24f6e817d8dff791508b3f",
+    "team.txt": "0157339d58b13e759040c2290a57d229f766d0e57f5c24b48c52e965eea2f751",
+    "team.png": "226f4b1d1e1b6e97e144f9cc600d2ea054fe4586b546d203801a2fc13eab01fa",
+    "canvas.png": "933b9152d2210e8dd043e5c98cbe9684f56c8dba22e6090f68a59c4a3a9bbcc3",
+    "mobile.png": "4579c3c0e7de71e8fa10480fe61d5514d8cd805b6eafbe31a241c405066c7a55",
+    "integrations.png": "2ff2d403b8613093b90e44858f08ba3680e11b3c724eeb88a853477f8f524674",
+    "package.json": "060b1c7b527cdf6c9b2ffd0f179f815f53f4f3d098d72eb8c95dc1998f37ef47",
+    "restored.png": "3625ac7f13c522c2f5d336df7a71998454293424469ab79a88ee441a9c8c15d1",
+    "restore.json": "dba992cdb9e92685d6209c5b1821ceea8337f5188617fc77beb261eabffc27a7",
+    "scale.json": "144cb5a04b8d5fe72891c2a00679efbb15ea45abbab68c49dd6cd676645d31da",
+    "cluster.json": "44709deab84d310571ae9a9abbddb77b527c479a5b0b14b8cdb0e68a124581dc",
+    "retry-core.json": "d19614da25697ff58a1c01e8eb47313aa063e0e6d6648b1259672d3d762735c2",
+    "verification.txt": "99a6af8ffcb6954a95c2635381c25673ae2c54811a6b47542bed22efa8993a59",
+    "integrations.txt": "a94f4273ab86cd1d1b633b7ec9b074c20e0b2e174c25a058ab3fbc5c8a695f2a",
+    "checks.txt": "e197ea35a1d0d846439ffd4d8a1cb6d4ca1d83fa4bb748b8956b5ca7beb8cb7a",
+    "questions.json": "a576d58fbcaf50850227504535aa867e12385ed2f05bba07f07cf30bf5517c2f",
+    "unit.json": "c80da3a398a1bfeb11eb3086a9d18803d8497cff4c6e74e9ef99b3dfef054af4",
+    "serial.json": "9635bbd48a917ca1dec37c6318d18eb682fb13f9bcb9ad83804256a2191d5634",
+    "isolated.json": "2a10ba35d1cc6c2df06bfaf33dccb15c170ae6779f4be50a9cbf2ee5d0f175e8",
+    "browser.json": "b833d912b2fc5f688ec6d3b04eaba41a22a35b26b963a06c44405411501d308e",
+    "hub.json": "c10d951a67d44f67be12187f5c09f4dc0e21c4ffb8340fecc30df6b0e59a7f36"
+  }
+}

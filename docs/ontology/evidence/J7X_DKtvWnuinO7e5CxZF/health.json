@@ -1,0 +1,19 @@
+{
+  "build": "J7X_DKtvWnuinO7e5CxZF",
+  "at": "2026-12-15T06:21:25.284Z",
+  "simulated": {
+    "missing": 1,
+    "repaired": 0
+  },
+  "legacy": {
+    "reviewed_before_outbox": 0
+  },
+  "status": {
+    "expired_leases": 0,
+    "failed_jobs": 0,
+    "pending_assets": 0,
+    "missing_events": 0,
+    "missing_versions": 0,
+    "recent_denials": 0
+  }
+}

@@ -1,4 +1,10 @@
-# New Ontology · 本地 MVP
+# New Ontology · 团队候选版
+
+[M9～M10 首条业务流程、复跑与验收](docs/ontology/M910_ACCEPTANCE.md) · [本机演示](http://127.0.0.1:15441/ontology?open=m1e2846cc) · [查询截图](docs/ontology/evidence/4zxvCDjehhKaNdSxfP1Fh/04-answer.png)
+
+在「建模建议」打开「AI 自动建模」，从已有表、文档或业务描述生成预览。可逐项采纳到草稿，在「审阅与版本」查看生成依据并发布。个人本机版使用 Ollama 的 `qwen2.5:3b`，团队版需配置 `ONTOLOGY_AI_MODEL`。演示链接指向本机独立 QA 库中这次验收的样例。
+
+[M7～M8 验收和证据](docs/ontology/M78_ACCEPTANCE.md) · [团队配置与恢复手册](docs/ontology/RELEASE.md) · [三系统联调](docs/ontology/THREE_SYSTEMS_MANUAL.md)
 
 [M6 指标与问答](docs/ontology/M6_ACCEPTANCE.md) 提供指标试算、样例认证、两跳路径、证据回查、只读 MCP 与可导入示例。
 

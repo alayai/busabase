@@ -1,7 +1,7 @@
 import "server-only";
 import { createHash } from "node:crypto";
 import { ORPCError } from "@orpc/server";
-import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import { getContextSpaceId } from "../../context";
 import type { DbInstance } from "../../db";
 import {
@@ -14,6 +14,7 @@ import {
   busabaseReviews as reviews,
 } from "../../db/schema";
 import { assertNodePermission, assertNodeVisible } from "../../logic/node-acl";
+import { batchSize, maxRows, sameHeads } from "./batches";
 import {
   canonical,
   checkRows,
@@ -148,30 +149,52 @@ export async function inspect(db: DbInstance, m: Model, authorize = true) {
       map[item.id] = field.slug;
     }
     if (issues.some((i) => i.code === "BINDING_DRIFT" && i.at === c.id)) continue;
-    const data = await db
-      .select({
-        id: records.id,
-        head: records.headCommitId,
-        cr: ops.changeRequestId,
-        values: commits.payload,
-      })
-      .from(records)
-      .innerJoin(commits, and(eq(records.headCommitId, commits.id), eq(commits.spaceId, space)))
-      .leftJoin(ops, and(eq(ops.id, commits.operationId), eq(ops.spaceId, space)))
-      .where(
-        and(eq(records.baseId, c.base), eq(records.spaceId, space), isNull(records.archivedAt)),
-      )
-      .orderBy(records.createdAt, records.id)
-      .limit(5001);
-    if (data.length > 5000) fail("单表超过首版全量校验上限 5000 行，已停止校验");
-    for (const row of data)
-      rows.push({
-        ...row,
-        concept: c.id,
-        values: Object.fromEntries(
-          Object.entries(map).map(([id, key]) => [id, row.values[key] ?? null]),
-        ),
-      });
+    let after = "";
+    const ordered: { created: string; row: Row }[] = [];
+    for (;;) {
+      const data = await db
+        .select({
+          id: records.id,
+          created: sql<string>`${records.createdAt}::text`,
+          head: records.headCommitId,
+          cr: ops.changeRequestId,
+          values: commits.payload,
+        })
+        .from(records)
+        .innerJoin(commits, and(eq(records.headCommitId, commits.id), eq(commits.spaceId, space)))
+        .leftJoin(ops, and(eq(ops.id, commits.operationId), eq(ops.spaceId, space)))
+        .where(
+          and(
+            eq(records.baseId, c.base),
+            eq(records.spaceId, space),
+            isNull(records.archivedAt),
+            after ? gt(records.id, after) : undefined,
+          ),
+        )
+        .orderBy(records.id)
+        .limit(batchSize);
+      if (ordered.length + data.length > maxRows) fail("单表超过 25000 行校验上限，已停止校验");
+      for (const { created, ...row } of data)
+        ordered.push({
+          created,
+          row: {
+            ...row,
+            concept: c.id,
+            values: Object.fromEntries(
+              Object.entries(map).map(([id, key]) => [id, row.values[key] ?? null]),
+            ),
+          },
+        });
+      if (data.length < batchSize) break;
+      after = data[data.length - 1].id;
+    }
+    if (
+      ordered.length >= batchSize &&
+      !(await sameHeads(db, c.base, new Map(ordered.map(({ row }) => [row.id, row.head]))))
+    )
+      fail("校验期间数据发生变更，请重新校验");
+    ordered.sort((a, b) => (a.created < b.created ? -1 : a.created > b.created ? 1 : 0));
+    for (const item of ordered) rows.push(item.row);
   }
   issues.push(...checkRows(m, rows));
   return { issues, rows };
@@ -257,6 +280,7 @@ export async function mergeOntology(
     !node ||
     !vote ||
     vote.reviewerId === "system:auto-merge" ||
+    (process.env.ONTOLOGY_TEAM === "1" && vote.reviewerId === commit.author) ||
     vote.visibleOperationHeads[op.id] !== commit.id ||
     item.pending !== op.changeRequestId
   )

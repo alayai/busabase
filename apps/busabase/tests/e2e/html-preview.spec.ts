@@ -133,6 +133,16 @@ test("HTML preview keeps its iframe through fullscreen and pinned navigation", a
     await page.getByRole("button", { name: "Pin to side panel" }).click();
     const panel = sidePanel(page);
     await expect(panel).toBeVisible();
+    // A frame's contents can be stationary while its outer panel is still moving.
+    await sidePreview(page).waitFor({state:"visible"});
+    await panel.evaluate(async el => {
+      const animations: Animation[]=[];
+      for(let node:Element|null=el;node;node=node.parentElement){
+        animations.push(...node.getAnimations().filter(a=>a.effect?.getComputedTiming().iterations!==Infinity));
+      }
+      await Promise.allSettled(animations.map(a=>a.finished));
+    });
+    await sidePreview(page).scrollIntoViewIfNeeded();
     await sidePreview(page).evaluate((iframe) => {
       iframe.setAttribute("data-e2e-iframe-identity", "pinned-html-preview");
     });

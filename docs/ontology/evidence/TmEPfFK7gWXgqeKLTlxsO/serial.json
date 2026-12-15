@@ -1,0 +1,64 @@
+{
+  "build": "TmEPfFK7gWXgqeKLTlxsO",
+  "suite": {
+    "started": "2026-12-15T04:22:36.429Z",
+    "node": "v24.24.0",
+    "steps": [
+      {
+        "label": "web-suite",
+        "exitCode": 0,
+        "signal": null,
+        "ms": 98915,
+        "summary": [
+          "Test Files  39 passed (39)",
+          "Tests  200 passed (200)",
+          "Duration  98.42s (transform 6.65s, setup 0ms, import 5.91s, tests 185.56s, environment 3ms)"
+        ]
+      },
+      {
+        "label": "core-suite",
+        "exitCode": 1,
+        "signal": null,
+        "ms": 2156952,
+        "summary": [
+          "Test Files  2 failed | 771 passed | 15 skipped (788)",
+          "Tests  2 failed | 8073 passed | 48 skipped (8123)",
+          "Duration  2155.76s (transform 65.14s, setup 164.93s, import 926.50s, tests 2843.73s, environment 122.60s)"
+        ]
+      }
+    ]
+  },
+  "files": [
+    "tests/close-db.test.ts",
+    "tests/unified-grep.test.ts"
+  ],
+  "attempts": [
+    {
+      "i": 1,
+      "status": 0,
+      "summary": [
+        " Test Files  2 passed (2)",
+        "      Tests  23 passed (23)",
+        "   Duration  21.28s (transform 3.75s, setup 858ms, import 5.07s, tests 15.06s, environment 0ms)"
+      ]
+    },
+    {
+      "i": 2,
+      "status": 0,
+      "summary": [
+        " Test Files  2 passed (2)",
+        "      Tests  23 passed (23)",
+        "   Duration  16.58s (transform 3.70s, setup 768ms, import 4.73s, tests 10.84s, environment 0ms)"
+      ]
+    },
+    {
+      "i": 3,
+      "status": 0,
+      "summary": [
+        " Test Files  2 passed (2)",
+        "      Tests  23 passed (23)",
+        "   Duration  25.53s (transform 5.13s, setup 795ms, import 6.57s, tests 17.91s, environment 0ms)"
+      ]
+    }
+  ]
+}

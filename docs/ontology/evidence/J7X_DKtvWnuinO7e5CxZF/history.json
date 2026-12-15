@@ -1,0 +1,51 @@
+{
+  "method": "PostgreSQL router reads of synthetic history cloned from a real write",
+  "build": "J7X_DKtvWnuinO7e5CxZF",
+  "baseSlug": "history-scale",
+  "baseId": "bsemxodwh0u6j4dhu4",
+  "recordId": "recmxodwh5mhbtyh18",
+  "historyCount": 10000,
+  "historicalBodyBytes": 18400,
+  "preview": {
+    "rows": 5,
+    "bytes": 18636,
+    "firstReadMs": 33.5,
+    "warmMs": [
+      29.4,
+      30.6,
+      29.3,
+      30.7,
+      32.6,
+      26.2,
+      30.6,
+      25.5,
+      26.8,
+      27.5
+    ]
+  },
+  "activity": {
+    "rows": 50,
+    "bytes": 191849,
+    "firstReadMs": 98.4,
+    "warmMs": [
+      97.7,
+      93.6,
+      87.7,
+      89.8,
+      87.7,
+      81.5,
+      88.7,
+      86.5,
+      81,
+      80.3
+    ]
+  },
+  "walk": {
+    "pages": 101,
+    "events": 10001,
+    "operations": 10000,
+    "ms": 8917,
+    "duplicates": 0,
+    "missingOperations": 0
+  }
+}

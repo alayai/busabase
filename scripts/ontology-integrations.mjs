@@ -81,6 +81,8 @@ const fake = createServer(async (req, res) => {
   for await (const data of req) body += data;
   if (path === "/api/semantic-compilation/status")
     return send(200, { calculated: true, running: compile });
+  if (path === "/api/datasources/dbs")
+    return send(200, {data:[{id:"west",name:"West"},{id:"east",name:"East"}]});
   if (path === "/api/model/export") {
     if (
       req.method !== "POST" ||
@@ -513,6 +515,7 @@ try {
   );
   await start([auto]);
   assert.equal((await visible()).facts[0].evidence.length, 1);
+  assert.deepEqual((await call("auto-databases", {profile:"ao"})).databases, [{id:"west",name:"West"}]);
   const ao = await sourceAdd({ kind: "auto", profile: "ao", database: "west" });
   assert.equal(
     (await call("catalog-scan", { revision: rev, source: ao })).report.model.concepts.length,

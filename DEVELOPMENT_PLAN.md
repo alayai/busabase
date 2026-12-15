@@ -1,5 +1,9 @@
 # New Ontology 业务本体平台开发计划
 
+2026-12-15 · [M9 与 M10 启动及首批验收](docs/ontology/M910_ACCEPTANCE.md)。已跑通真实 Git 记录、RustFS 文档、Ollama 建模、审阅、发布及带证据查询。另已验证 WeKnora 试用库和 Auto-Ontology 只读目录。后续容量与企业授权事项见[分阶段清单](docs/ontology/M910_ACCEPTANCE.md#后续开发与签收)。
+
+2026-12-15 · [M7～M8 候选版](docs/ontology/M78_ACCEPTANCE.md) 已完成本机身份与空间隔离、应用发布及隔离恢复演练。生产环境、外部授权和人工验收按原矩阵保留。
+
 2026-12-15 · [M6 本机交付与验收](docs/ontology/M6_ACCEPTANCE.md) 已完成确定性查询、样例认证、证据回查与只读 MCP 验证。独立业务题集和真实 WeKnora 联调另行签收。
 
 **开发计划 v0.2 · 2026-12-14 · 项目目录 `D:\code\MyBase\new-ontology`**

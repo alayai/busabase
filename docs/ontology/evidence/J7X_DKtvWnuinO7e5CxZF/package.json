@@ -1,0 +1,15 @@
+{
+  "build": "J7X_DKtvWnuinO7e5CxZF",
+  "archive": ".tmp/releases/J7X_DKtvWnuinO7e5CxZF/new-ontology-J7X_DKtvWnuinO7e5CxZF-win-x64.zip",
+  "bytes": 93324761,
+  "sha256": "a592ff78b8650386f13cc05b0124a2b52cf8fa976bb0a969442876849be12c95",
+  "platform": "win32",
+  "arch": "x64",
+  "node": "v24.24.0",
+  "restoredDatabase": "ont_restore_4008c435da17",
+  "restoredBucket": "ont-restore-4008c435da17",
+  "objectHashMatched": true,
+  "query": 0.6666666666666666,
+  "browser": "Edge",
+  "tested": "2026-12-15T06:11:32.588Z"
+}

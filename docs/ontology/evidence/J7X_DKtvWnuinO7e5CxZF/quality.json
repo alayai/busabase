@@ -1,0 +1,733 @@
+{
+  "build": "J7X_DKtvWnuinO7e5CxZF",
+  "type": "synthetic",
+  "count": 120,
+  "tp": 40,
+  "fp": 0,
+  "fn": 0,
+  "precision": 1,
+  "recall": 1,
+  "misses": 0,
+  "results": [
+    {
+      "kind": "positive",
+      "document": "dpositive1",
+      "text": "📦 M1 对应 Q20。",
+      "matched": true
+    },
+    {
+      "kind": "negative",
+      "document": "dnegative1",
+      "text": "M1 不涉及 Q20。",
+      "matched": true
+    },
+    {
+      "kind": "uncertain",
+      "document": "duncertain1",
+      "text": "记录显示 M1 可能涉及 Q20。",
+      "matched": true
+    },
+    {
+      "kind": "ambiguous",
+      "document": "dambiguous1",
+      "text": "系列1型 对应 Q20。",
+      "matched": true
+    },
+    {
+      "kind": "unrelated",
+      "document": "dunrelated1",
+      "text": "检验批次 1 无需登记。",
+      "matched": true
+    },
+    {
+      "kind": "alternative",
+      "document": "dalternative1",
+      "text": "质检报告 Q20 涉及物料 M1。",
+      "matched": true
+    },
+    {
+      "kind": "positive",
+      "document": "dpositive2",
+      "text": "📦 M2 关联 Q19。",
+      "matched": true
+    },
+    {
+      "kind": "negative",
+      "document": "dnegative2",
+      "text": "M2 不涉及 Q19。",
+      "matched": true
+    },
+    {
+      "kind": "uncertain",
+      "document": "duncertain2",
+      "text": "记录显示 M2 可能涉及 Q19。",
+      "matched": true
+    },
+    {
+      "kind": "ambiguous",
+      "document": "dambiguous2",
+      "text": "系列1型 对应 Q19。",
+      "matched": true
+    },
+    {
+      "kind": "unrelated",
+      "document": "dunrelated2",
+      "text": "检验批次 2 无需登记。",
+      "matched": true
+    },
+    {
+      "kind": "alternative",
+      "document": "dalternative2",
+      "text": "质检报告 Q19 涉及物料 M2。",
+      "matched": true
+    },
+    {
+      "kind": "positive",
+      "document": "dpositive3",
+      "text": "📦 M3 涉及 Q18。",
+      "matched": true
+    },
+    {
+      "kind": "negative",
+      "document": "dnegative3",
+      "text": "M3 不涉及 Q18。",
+      "matched": true
+    },
+    {
+      "kind": "uncertain",
+      "document": "duncertain3",
+      "text": "记录显示 M3 可能涉及 Q18。",
+      "matched": true
+    },
+    {
+      "kind": "ambiguous",
+      "document": "dambiguous3",
+      "text": "系列2型 对应 Q18。",
+      "matched": true
+    },
+    {
+      "kind": "unrelated",
+      "document": "dunrelated3",
+      "text": "检验批次 3 无需登记。",
+      "matched": true
+    },
+    {
+      "kind": "alternative",
+      "document": "dalternative3",
+      "text": "质检报告 Q18 涉及物料 M3。",
+      "matched": true
+    },
+    {
+      "kind": "positive",
+      "document": "dpositive4",
+      "text": "📦 M4 对应 Q17。",
+      "matched": true
+    },
+    {
+      "kind": "negative",
+      "document": "dnegative4",
+      "text": "M4 不涉及 Q17。",
+      "matched": true
+    },
+    {
+      "kind": "uncertain",
+      "document": "duncertain4",
+      "text": "记录显示 M4 可能涉及 Q17。",
+      "matched": true
+    },
+    {
+      "kind": "ambiguous",
+      "document": "dambiguous4",
+      "text": "系列2型 对应 Q17。",
+      "matched": true
+    },
+    {
+      "kind": "unrelated",
+      "document": "dunrelated4",
+      "text": "检验批次 4 无需登记。",
+      "matched": true
+    },
+    {
+      "kind": "alternative",
+      "document": "dalternative4",
+      "text": "质检报告 Q17 涉及物料 M4。",
+      "matched": true
+    },
+    {
+      "kind": "positive",
+      "document": "dpositive5",
+      "text": "📦 M5 关联 Q16。",
+      "matched": true
+    },
+    {
+      "kind": "negative",
+      "document": "dnegative5",
+      "text": "M5 不涉及 Q16。",
+      "matched": true
+    },
+    {
+      "kind": "uncertain",
+      "document": "duncertain5",
+      "text": "记录显示 M5 可能涉及 Q16。",
+      "matched": true
+    },
+    {
+      "kind": "ambiguous",
+      "document": "dambiguous5",
+      "text": "系列3型 对应 Q16。",
+      "matched": true
+    },
+    {
+      "kind": "unrelated",
+      "document": "dunrelated5",
+      "text": "检验批次 5 无需登记。",
+      "matched": true
+    },
+    {
+      "kind": "alternative",
+      "document": "dalternative5",
+      "text": "质检报告 Q16 涉及物料 M5。",
+      "matched": true
+    },
+    {
+      "kind": "positive",
+      "document": "dpositive6",
+      "text": "📦 M6 涉及 Q15。",
+      "matched": true
+    },
+    {
+      "kind": "negative",
+      "document": "dnegative6",
+      "text": "M6 不涉及 Q15。",
+      "matched": true
+    },
+    {
+      "kind": "uncertain",
+      "document": "duncertain6",
+      "text": "记录显示 M6 可能涉及 Q15。",
+      "matched": true
+    },
+    {
+      "kind": "ambiguous",
+      "document": "dambiguous6",
+      "text": "系列3型 对应 Q15。",
+      "matched": true
+    },
+    {
+      "kind": "unrelated",
+      "document": "dunrelated6",
+      "text": "检验批次 6 无需登记。",
+      "matched": true
+    },
+    {
+      "kind": "alternative",
+      "document": "dalternative6",
+      "text": "质检报告 Q15 涉及物料 M6。",
+      "matched": true
+    },
+    {
+      "kind": "positive",
+      "document": "dpositive7",
+      "text": "📦 M7 对应 Q14。",
+      "matched": true
+    },
+    {
+      "kind": "negative",
+      "document": "dnegative7",
+      "text": "M7 不涉及 Q14。",
+      "matched": true
+    },
+    {
+      "kind": "uncertain",
+      "document": "duncertain7",
+      "text": "记录显示 M7 可能涉及 Q14。",
+      "matched": true
+    },
+    {
+      "kind": "ambiguous",
+      "document": "dambiguous7",
+      "text": "系列4型 对应 Q14。",
+      "matched": true
+    },
+    {
+      "kind": "unrelated",
+      "document": "dunrelated7",
+      "text": "检验批次 7 无需登记。",
+      "matched": true
+    },
+    {
+      "kind": "alternative",
+      "document": "dalternative7",
+      "text": "质检报告 Q14 涉及物料 M7。",
+      "matched": true
+    },
+    {
+      "kind": "positive",
+      "document": "dpositive8",
+      "text": "📦 M8 关联 Q13。",
+      "matched": true
+    },
+    {
+      "kind": "negative",
+      "document": "dnegative8",
+      "text": "M8 不涉及 Q13。",
+      "matched": true
+    },
+    {
+      "kind": "uncertain",
+      "document": "duncertain8",
+      "text": "记录显示 M8 可能涉及 Q13。",
+      "matched": true
+    },
+    {
+      "kind": "ambiguous",
+      "document": "dambiguous8",
+      "text": "系列4型 对应 Q13。",
+      "matched": true
+    },
+    {
+      "kind": "unrelated",
+      "document": "dunrelated8",
+      "text": "检验批次 8 无需登记。",
+      "matched": true
+    },
+    {
+      "kind": "alternative",
+      "document": "dalternative8",
+      "text": "质检报告 Q13 涉及物料 M8。",
+      "matched": true
+    },
+    {
+      "kind": "positive",
+      "document": "dpositive9",
+      "text": "📦 M9 涉及 Q12。",
+      "matched": true
+    },
+    {
+      "kind": "negative",
+      "document": "dnegative9",
+      "text": "M9 不涉及 Q12。",
+      "matched": true
+    },
+    {
+      "kind": "uncertain",
+      "document": "duncertain9",
+      "text": "记录显示 M9 可能涉及 Q12。",
+      "matched": true
+    },
+    {
+      "kind": "ambiguous",
+      "document": "dambiguous9",
+      "text": "系列5型 对应 Q12。",
+      "matched": true
+    },
+    {
+      "kind": "unrelated",
+      "document": "dunrelated9",
+      "text": "检验批次 9 无需登记。",
+      "matched": true
+    },
+    {
+      "kind": "alternative",
+      "document": "dalternative9",
+      "text": "质检报告 Q12 涉及物料 M9。",
+      "matched": true
+    },
+    {
+      "kind": "positive",
+      "document": "dpositive10",
+      "text": "📦 M10 对应 Q11。",
+      "matched": true
+    },
+    {
+      "kind": "negative",
+      "document": "dnegative10",
+      "text": "M10 不涉及 Q11。",
+      "matched": true
+    },
+    {
+      "kind": "uncertain",
+      "document": "duncertain10",
+      "text": "记录显示 M10 可能涉及 Q11。",
+      "matched": true
+    },
+    {
+      "kind": "ambiguous",
+      "document": "dambiguous10",
+      "text": "系列5型 对应 Q11。",
+      "matched": true
+    },
+    {
+      "kind": "unrelated",
+      "document": "dunrelated10",
+      "text": "检验批次 10 无需登记。",
+      "matched": true
+    },
+    {
+      "kind": "alternative",
+      "document": "dalternative10",
+      "text": "质检报告 Q11 涉及物料 M10。",
+      "matched": true
+    },
+    {
+      "kind": "positive",
+      "document": "dpositive11",
+      "text": "📦 M11 关联 Q10。",
+      "matched": true
+    },
+    {
+      "kind": "negative",
+      "document": "dnegative11",
+      "text": "M11 不涉及 Q10。",
+      "matched": true
+    },
+    {
+      "kind": "uncertain",
+      "document": "duncertain11",
+      "text": "记录显示 M11 可能涉及 Q10。",
+      "matched": true
+    },
+    {
+      "kind": "ambiguous",
+      "document": "dambiguous11",
+      "text": "系列6型 对应 Q10。",
+      "matched": true
+    },
+    {
+      "kind": "unrelated",
+      "document": "dunrelated11",
+      "text": "检验批次 11 无需登记。",
+      "matched": true
+    },
+    {
+      "kind": "alternative",
+      "document": "dalternative11",
+      "text": "质检报告 Q10 涉及物料 M11。",
+      "matched": true
+    },
+    {
+      "kind": "positive",
+      "document": "dpositive12",
+      "text": "📦 M12 涉及 Q9。",
+      "matched": true
+    },
+    {
+      "kind": "negative",
+      "document": "dnegative12",
+      "text": "M12 不涉及 Q9。",
+      "matched": true
+    },
+    {
+      "kind": "uncertain",
+      "document": "duncertain12",
+      "text": "记录显示 M12 可能涉及 Q9。",
+      "matched": true
+    },
+    {
+      "kind": "ambiguous",
+      "document": "dambiguous12",
+      "text": "系列6型 对应 Q9。",
+      "matched": true
+    },
+    {
+      "kind": "unrelated",
+      "document": "dunrelated12",
+      "text": "检验批次 12 无需登记。",
+      "matched": true
+    },
+    {
+      "kind": "alternative",
+      "document": "dalternative12",
+      "text": "质检报告 Q9 涉及物料 M12。",
+      "matched": true
+    },
+    {
+      "kind": "positive",
+      "document": "dpositive13",
+      "text": "📦 M13 对应 Q8。",
+      "matched": true
+    },
+    {
+      "kind": "negative",
+      "document": "dnegative13",
+      "text": "M13 不涉及 Q8。",
+      "matched": true
+    },
+    {
+      "kind": "uncertain",
+      "document": "duncertain13",
+      "text": "记录显示 M13 可能涉及 Q8。",
+      "matched": true
+    },
+    {
+      "kind": "ambiguous",
+      "document": "dambiguous13",
+      "text": "系列7型 对应 Q8。",
+      "matched": true
+    },
+    {
+      "kind": "unrelated",
+      "document": "dunrelated13",
+      "text": "检验批次 13 无需登记。",
+      "matched": true
+    },
+    {
+      "kind": "alternative",
+      "document": "dalternative13",
+      "text": "质检报告 Q8 涉及物料 M13。",
+      "matched": true
+    },
+    {
+      "kind": "positive",
+      "document": "dpositive14",
+      "text": "📦 M14 关联 Q7。",
+      "matched": true
+    },
+    {
+      "kind": "negative",
+      "document": "dnegative14",
+      "text": "M14 不涉及 Q7。",
+      "matched": true
+    },
+    {
+      "kind": "uncertain",
+      "document": "duncertain14",
+      "text": "记录显示 M14 可能涉及 Q7。",
+      "matched": true
+    },
+    {
+      "kind": "ambiguous",
+      "document": "dambiguous14",
+      "text": "系列7型 对应 Q7。",
+      "matched": true
+    },
+    {
+      "kind": "unrelated",
+      "document": "dunrelated14",
+      "text": "检验批次 14 无需登记。",
+      "matched": true
+    },
+    {
+      "kind": "alternative",
+      "document": "dalternative14",
+      "text": "质检报告 Q7 涉及物料 M14。",
+      "matched": true
+    },
+    {
+      "kind": "positive",
+      "document": "dpositive15",
+      "text": "📦 M15 涉及 Q6。",
+      "matched": true
+    },
+    {
+      "kind": "negative",
+      "document": "dnegative15",
+      "text": "M15 不涉及 Q6。",
+      "matched": true
+    },
+    {
+      "kind": "uncertain",
+      "document": "duncertain15",
+      "text": "记录显示 M15 可能涉及 Q6。",
+      "matched": true
+    },
+    {
+      "kind": "ambiguous",
+      "document": "dambiguous15",
+      "text": "系列8型 对应 Q6。",
+      "matched": true
+    },
+    {
+      "kind": "unrelated",
+      "document": "dunrelated15",
+      "text": "检验批次 15 无需登记。",
+      "matched": true
+    },
+    {
+      "kind": "alternative",
+      "document": "dalternative15",
+      "text": "质检报告 Q6 涉及物料 M15。",
+      "matched": true
+    },
+    {
+      "kind": "positive",
+      "document": "dpositive16",
+      "text": "📦 M16 对应 Q5。",
+      "matched": true
+    },
+    {
+      "kind": "negative",
+      "document": "dnegative16",
+      "text": "M16 不涉及 Q5。",
+      "matched": true
+    },
+    {
+      "kind": "uncertain",
+      "document": "duncertain16",
+      "text": "记录显示 M16 可能涉及 Q5。",
+      "matched": true
+    },
+    {
+      "kind": "ambiguous",
+      "document": "dambiguous16",
+      "text": "系列8型 对应 Q5。",
+      "matched": true
+    },
+    {
+      "kind": "unrelated",
+      "document": "dunrelated16",
+      "text": "检验批次 16 无需登记。",
+      "matched": true
+    },
+    {
+      "kind": "alternative",
+      "document": "dalternative16",
+      "text": "质检报告 Q5 涉及物料 M16。",
+      "matched": true
+    },
+    {
+      "kind": "positive",
+      "document": "dpositive17",
+      "text": "📦 M17 关联 Q4。",
+      "matched": true
+    },
+    {
+      "kind": "negative",
+      "document": "dnegative17",
+      "text": "M17 不涉及 Q4。",
+      "matched": true
+    },
+    {
+      "kind": "uncertain",
+      "document": "duncertain17",
+      "text": "记录显示 M17 可能涉及 Q4。",
+      "matched": true
+    },
+    {
+      "kind": "ambiguous",
+      "document": "dambiguous17",
+      "text": "系列9型 对应 Q4。",
+      "matched": true
+    },
+    {
+      "kind": "unrelated",
+      "document": "dunrelated17",
+      "text": "检验批次 17 无需登记。",
+      "matched": true
+    },
+    {
+      "kind": "alternative",
+      "document": "dalternative17",
+      "text": "质检报告 Q4 涉及物料 M17。",
+      "matched": true
+    },
+    {
+      "kind": "positive",
+      "document": "dpositive18",
+      "text": "📦 M18 涉及 Q3。",
+      "matched": true
+    },
+    {
+      "kind": "negative",
+      "document": "dnegative18",
+      "text": "M18 不涉及 Q3。",
+      "matched": true
+    },
+    {
+      "kind": "uncertain",
+      "document": "duncertain18",
+      "text": "记录显示 M18 可能涉及 Q3。",
+      "matched": true
+    },
+    {
+      "kind": "ambiguous",
+      "document": "dambiguous18",
+      "text": "系列9型 对应 Q3。",
+      "matched": true
+    },
+    {
+      "kind": "unrelated",
+      "document": "dunrelated18",
+      "text": "检验批次 18 无需登记。",
+      "matched": true
+    },
+    {
+      "kind": "alternative",
+      "document": "dalternative18",
+      "text": "质检报告 Q3 涉及物料 M18。",
+      "matched": true
+    },
+    {
+      "kind": "positive",
+      "document": "dpositive19",
+      "text": "📦 M19 对应 Q2。",
+      "matched": true
+    },
+    {
+      "kind": "negative",
+      "document": "dnegative19",
+      "text": "M19 不涉及 Q2。",
+      "matched": true
+    },
+    {
+      "kind": "uncertain",
+      "document": "duncertain19",
+      "text": "记录显示 M19 可能涉及 Q2。",
+      "matched": true
+    },
+    {
+      "kind": "ambiguous",
+      "document": "dambiguous19",
+      "text": "系列10型 对应 Q2。",
+      "matched": true
+    },
+    {
+      "kind": "unrelated",
+      "document": "dunrelated19",
+      "text": "检验批次 19 无需登记。",
+      "matched": true
+    },
+    {
+      "kind": "alternative",
+      "document": "dalternative19",
+      "text": "质检报告 Q2 涉及物料 M19。",
+      "matched": true
+    },
+    {
+      "kind": "positive",
+      "document": "dpositive20",
+      "text": "📦 M20 关联 Q1。",
+      "matched": true
+    },
+    {
+      "kind": "negative",
+      "document": "dnegative20",
+      "text": "M20 不涉及 Q1。",
+      "matched": true
+    },
+    {
+      "kind": "uncertain",
+      "document": "duncertain20",
+      "text": "记录显示 M20 可能涉及 Q1。",
+      "matched": true
+    },
+    {
+      "kind": "ambiguous",
+      "document": "dambiguous20",
+      "text": "系列10型 对应 Q1。",
+      "matched": true
+    },
+    {
+      "kind": "unrelated",
+      "document": "dunrelated20",
+      "text": "检验批次 20 无需登记。",
+      "matched": true
+    },
+    {
+      "kind": "alternative",
+      "document": "dalternative20",
+      "text": "质检报告 Q1 涉及物料 M20。",
+      "matched": true
+    }
+  ]
+}

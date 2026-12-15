@@ -13,4 +13,5 @@ export const dynamic = "force-dynamic";
  * `key` must match the one recorded at creation, and the destination object is
  * assembled by the server at completion. See `createLocalMultipartPartRoute`.
  */
-export const { PUT } = createLocalMultipartPartRoute({ gateProduction: false });
+const relay = createLocalMultipartPartRoute({ gateProduction: false });
+export const PUT: typeof relay.PUT=(...args)=>process.env.ONTOLOGY_TEAM==="1"?Promise.resolve(new Response(null,{status:404})):relay.PUT(...args)

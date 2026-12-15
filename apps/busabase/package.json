@@ -89,6 +89,7 @@
   },
   "dependencies": {
     "busabase-cli": "workspace:*",
+    "jose":"6.2.3",
     "ts7-i18n": "workspace:*"
   },
   "devDependencies": {

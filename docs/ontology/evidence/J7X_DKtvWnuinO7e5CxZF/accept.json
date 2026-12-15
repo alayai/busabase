@@ -1,0 +1,148 @@
+{
+  "started": "2026-12-15T05:56:55.790Z",
+  "node": "v24.24.0",
+  "steps": [
+    {
+      "label": "types-busabase-core",
+      "exitCode": 0,
+      "signal": null,
+      "ms": 10604,
+      "summary": []
+    },
+    {
+      "label": "types-busabase",
+      "exitCode": 0,
+      "signal": null,
+      "ms": 5586,
+      "summary": []
+    },
+    {
+      "label": "build",
+      "exitCode": 0,
+      "signal": null,
+      "ms": 67952,
+      "summary": [
+        "✓ Compiled successfully in 14.8s",
+        "Turbopack build encountered 4 warnings:"
+      ]
+    },
+    {
+      "label": "pack",
+      "exitCode": 0,
+      "signal": null,
+      "ms": 29049,
+      "summary": []
+    },
+    {
+      "label": "verify",
+      "exitCode": 0,
+      "signal": null,
+      "ms": 107887,
+      "summary": [
+        "PASS missing and invalid storage settings rejected",
+        "PASS multipart, HEAD, range, signed GET, SHA-256, anonymous denial and abort 5244114",
+        "PASS delete",
+        "PASS canvas, keyboard, drag, layout, undo",
+        "PASS conflict, Inbox, reject/resubmit, broken metric dependency",
+        "PASS existing Base import, read-only mapping preview, original table",
+        "PASS draft conflict, stale mapping, existing Base readback, concurrent publish [ 409, 200 ]",
+        "PASS strict direct Base and atomic bulk checks",
+        "PASS failed automatic writes left no approved CR",
+        "PASS private intermediate Base: denied before grant, 2-hop path verified after grant, denied after revocation",
+        "PASS workflow creation and update rejected duplicate keys in PostgreSQL",
+        "PASS T32 member query plan rejected for a different actor and after intermediate Base access revoked",
+        "PASS T16 native grid duplicate edit refused, no record changed",
+        "PASS native pre-approval merge denied, reverse update and archive rollback, update CR, stale head and deletion",
+        "PASS unit change invalidates previous review, explicit impact confirmation and withdrawal",
+        "PASS independent fixture recomputation PO1 + PO2 = 150000 minor units, fanout = 250000, closure = 2/3",
+        "PASS nodmxoal7wrw13aywj",
+        "PASS T03 transactional create rollback",
+        "PASS T14 pause before adding relation and reuse both generated Bases",
+        "PASS T10 rollback before version and after pointer, exactly one event on retry",
+        "PASS T44 RustFS object persisted before DB failure, readback, replay",
+        "PASS T44 unreachable RustFS endpoint, PostgreSQL available and retry succeeds",
+        "PASS T44 S3 PUT interrupted mid-body, pending asset reused after retry",
+        "PASS T44 committed attachment response dropped, retry returned the original id",
+        "PASS versioned file, wrong model/hash, pending at merge blocked, retry, detach and restore",
+        "PASS T04 archive and restore",
+        "PASS T15 rename, type conversion, same-slug recreation, restore by field id",
+        "PASS T13/T16 existing Base monitor warns about duplicate and blank keys, publication rejected",
+        "PASS T01 native document + physical record heads + attachment readback",
+        "PASS synthetic timer form only: reload, independent exports, merge without overwrite, invalid format, same actor, time limit, incomplete task",
+        "PASS automated T18 rehearsal 采购 initial m910263bd 3",
+        "PASS automated T18 rehearsal 维保 initial m37bfeeaa 7",
+        "PASS PostgreSQL snapshots, native Doc, row heads, outbox and RustFS bytes survived restart",
+        "PASS automated T18 rehearsal 采购 restart m910263bd 3",
+        "PASS automated T18 rehearsal 维保 restart m37bfeeaa 7",
+        "PASS QA processes 2026-12-15T06:00:36.760Z"
+      ]
+    },
+    {
+      "label": "integrations",
+      "exitCode": 0,
+      "signal": null,
+      "ms": 108948,
+      "summary": [
+        "PASS RustFS Doc, polarity, ambiguous name, instruction, job replay, rejection, withdrawal, explicit CR, disabled source",
+        "PASS Base profile, cancel, dependency, digest, limits, JSON/YAML round trip, native artifact 3058b048847012a1af34c9d3809312ee6db403b3413e4a3f11b8b212b7431588, three-way lock + ignore",
+        "PASS HTTP fixture WeKnora graph, full chunk, hybrid, 403, wrong KB, contract error, restart, expired lease, in-flight cancellation, recheck + two proofs",
+        "PASS Bridge quantity retained, duplicate FK deduplicated, 1/3 name match excluded, catalog add/remove + rerun",
+        "PASS HTTP fixture Auto-Ontology scope, compilation, four connection combinations, PostgreSQL SELECT-only, composite FK, nulls, duplicates, masking and revoked permissions",
+        "PASS Edge job runner, ambiguous candidate resolution, review then explicit approval",
+        "PASS Edge native apply adds four concepts to draft only and preserves published digest",
+        "PASS Edge evidence and discovery desktop + mobile, no client errors"
+      ]
+    },
+    {
+      "label": "m6",
+      "exitCode": 0,
+      "signal": null,
+      "ms": 60648,
+      "summary": [
+        "PASS T30/T31 PO1+PO2=150000 minor (not 250000), 3 line proofs, 12/01 excluded, mixed currencies clarify, 1/2 + 1/1 pooled to 2/3, empty unknown",
+        "PASS T32/T35 signed plan replay, tampering, expiry, cancellation, six MCP tools, denial audit and scoped Web parity",
+        "PASS Edge plan, answer, source recheck, certification, draft preview, mobile width",
+        "PASS 50 questions round 1 50/50, 3949ms, local parser, zero model calls",
+        "PASS 50 questions round 2 50/50, 12192ms, local parser, zero model calls",
+        "PASS 50 questions round 3 50/50, 11179ms, local parser, zero model calls",
+        "PASS T32/T33/T34 source removal, missing proof, liability refused, old record head + version rejected, removed edge no longer derives, same-value orders counted, certification reset"
+      ]
+    },
+    {
+      "label": "team",
+      "exitCode": 0,
+      "signal": null,
+      "ms": 131413,
+      "summary": [
+        "PASS Keycloak 26.4.7 authorization code + PKCE, Edge five independent sessions, three accounts, two spaces, anonymous request denied",
+        "PASS T36/T37/T46 self approval blocked, independent publish, same business key isolated, scoped totals 101 and 202, attachment + export policy",
+        "PASS T38/T46 queued task cancelled at checkpoint zero, prior attachment and source access denied after revocation, connection hub role boundary",
+        "PASS T38 row + column exclusion, revision invalidation, grant audit, logout, role withdrawal and expired session"
+      ]
+    },
+    {
+      "label": "release",
+      "exitCode": 0,
+      "signal": null,
+      "ms": 45066,
+      "summary": [
+        "PASS 100 API save/read cycles for 100 types, 1000 fields, 200 relations",
+        "PASS Edge keyboard expansion, bilingual model, narrow screen and connection hub",
+        "PASS 10 rounds x 20 concurrent publications, one winner and one event each",
+        "PASS T42 read-only maintenance, resume, rollback v1 as v11 with v10 retained",
+        "PASS Packaged server readback"
+      ]
+    },
+    {
+      "label": "recovery",
+      "exitCode": 0,
+      "signal": null,
+      "ms": 6793,
+      "summary": [
+        "PASS restore and SHA-256 ont_restore_4008c435da17 ont-restore-4008c435da17 4007 165"
+      ]
+    }
+  ],
+  "build": "J7X_DKtvWnuinO7e5CxZF",
+  "finished": "2026-12-15T06:06:29.747Z"
+}

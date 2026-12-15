@@ -1,0 +1,17 @@
+{
+  "build": "J7X_DKtvWnuinO7e5CxZF",
+  "started": "2026-12-15T06:12:49.302Z",
+  "finished": "2026-12-15T06:12:56.468Z",
+  "engine": "msedge",
+  "database": "ont_pw_cf686787",
+  "stats": {
+    "startTime": "2026-12-15T06:12:50.575Z",
+    "duration": 5866.16,
+    "expected": 2,
+    "skipped": 0,
+    "unexpected": 0,
+    "flaky": 0
+  },
+  "code": 0,
+  "failures": []
+}

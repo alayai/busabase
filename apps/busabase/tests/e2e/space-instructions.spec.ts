@@ -26,8 +26,17 @@ test("local settings preserve shared context, recover edits and copy executable 
   context,
   request,
 }, testInfo) => {
-  if (!process.env.PG_DATABASE_URL?.startsWith("pglite:///tmp/busabase-green-local")) {
-    throw new Error("This acceptance story requires its own isolated PGlite directory");
+  const db = new URL(process.env.PG_DATABASE_URL ?? "about:blank");
+  const isolatedPostgres =
+    process.env.ONTOLOGY_PRODUCTION_TEST === "1" &&
+    db.protocol === "postgresql:" &&
+    db.host === "127.0.0.1:15432" &&
+    /^\/ont_pw_[0-9a-f]{8}$/.test(db.pathname);
+  if (
+    !isolatedPostgres &&
+    !process.env.PG_DATABASE_URL?.startsWith("pglite:///tmp/busabase-green-local")
+  ) {
+    throw new Error("This acceptance story requires its own isolated database");
   }
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.setViewportSize({ width: 1440, height: 1000 });

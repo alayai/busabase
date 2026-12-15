@@ -11,6 +11,37 @@ import { busabaseChangeRequests, busabaseNodes } from "../../db/schema";
 import type { Model } from "./model";
 
 const stamp = () => timestamp("created_at", { withTimezone: true }).defaultNow().notNull();
+export const ontMembers = pgTable(
+  "ont_members",
+  {
+    space: text("space_id").notNull(),
+    subject: text("subject").notNull(),
+    roles: jsonb("roles").$type<string[]>().notNull(),
+    models: jsonb("models").$type<string[]>().notNull(),
+    sources: jsonb("sources").$type<string[]>().notNull(),
+    denied: jsonb("denied").$type<string[]>().notNull(),
+    revision: integer("revision").notNull().default(1),
+    updated: timestamp("updated", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.space, t.subject] })],
+);
+export const ontSessions = pgTable("ont_sessions", {
+  id: text("id").primaryKey(),
+  space: text("space_id").notNull(),
+  subject: text("subject").notNull(),
+  revision: integer("revision").notNull(),
+  expires: timestamp("expires", { withTimezone: true }).notNull(),
+});
+export const ontAudit = pgTable("ont_audit", {
+  id: text("id").primaryKey(),
+  space: text("space_id").notNull(),
+  subject: text("subject").notNull(),
+  action: text("action").notNull(),
+  resource: text("resource").notNull(),
+  decision: text("decision").notNull(),
+  detail: jsonb("detail").$type<Record<string, unknown>>().notNull().default({}),
+  createdAt: stamp(),
+});
 // No raw questions, evidence text or query results in the trace.
 export const ontQueryRuns = pgTable("ont_query_runs", {
   id: text("id").primaryKey(),
