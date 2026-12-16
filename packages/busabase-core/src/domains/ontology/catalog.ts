@@ -11,7 +11,7 @@ import { baseConcept, baseProp, edge, hashId, kindFor, type Proposal } from "./d
 import type { SourceConfig } from "./knowledge";
 import { type Concept, canonical, empty, type Model, normalize, type Prop } from "./model";
 
-const secret =
+export const sensitiveColumn =
   /password|secret|phone|mobile|email|token|private|credential|ssn|address|credit|passport|idcard|身份证|手机号|电话|邮箱|密码|密钥|地址|姓名|薪资/i;
 type Col = {
   id: string;
@@ -244,7 +244,7 @@ export async function previewBase(base: string, after = "") {
     .flatMap((f) => {
       const name = typeof f.name === "string" ? f.name : (Object.values(f.name)[0] ?? f.slug);
       return ["text", "number", "date", "checkbox", "select"].includes(f.type) &&
-        !secret.test(f.slug + " " + name)
+        !sensitiveColumn.test(f.slug + " " + name)
         ? [{ name, slug: f.slug }]
         : [];
     })
@@ -292,7 +292,7 @@ export async function scanBases(ids: string[], current: Model, guard: () => Prom
           kind: f.type as Prop["kind"],
           required: !!f.required,
           choices: f.options?.choices?.map((x) => x.id),
-          sensitive: secret.test(f.slug + " " + name),
+          sensitive: sensitiveColumn.test(f.slug + " " + name),
         });
       }
     }
@@ -339,6 +339,7 @@ export async function scanPostgres(
   guard: () => Promise<void>,
 ) {
   const p = resolveProfile(c);
+  if(p.queryTables)return unavailable("SCOPE_DENIED");
   const uri = process.env[p.credentialRef]!;
   if (!/^postgres(ql)?:\/\//.test(uri) || /^(pg_|information_schema$)/i.test(c.schema))
     return unavailable("BAD_CONFIGURATION");
@@ -389,7 +390,7 @@ export async function scanPostgres(
             id: String(x.attnum),
             kind: kindFor(x.type),
             required: !!x.attnotnull,
-            sensitive: secret.test(x.attname),
+            sensitive: sensitiveColumn.test(x.attname),
           }));
         if (
           fields.length > 100 ||

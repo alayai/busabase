@@ -82,7 +82,12 @@ const fake = createServer(async (req, res) => {
   if (path === "/api/semantic-compilation/status")
     return send(200, { calculated: true, running: compile });
   if (path === "/api/datasources/dbs")
-    return send(200, {data:[{id:"west",name:"West"},{id:"east",name:"East"}]});
+    return send(200, {
+      data: [
+        { id: "west", name: "West" },
+        { id: "east", name: "East" },
+      ],
+    });
   if (path === "/api/model/export") {
     if (
       req.method !== "POST" ||
@@ -93,7 +98,14 @@ const fake = createServer(async (req, res) => {
   }
   if (mode === "denied") return send(403, {});
   if (path === "/api/v1/knowledge-bases/test") return ok(kb);
-  if (path === "/api/v1/knowledge/d1") return ok({id:"d1",tenant_id:17,knowledge_base_id:"test",parse_status:"completed",enable_status:"enabled"});
+  if (path === "/api/v1/knowledge/d1")
+    return ok({
+      id: "d1",
+      tenant_id: 17,
+      knowledge_base_id: "test",
+      parse_status: "completed",
+      enable_status: "enabled",
+    });
   if (path.endsWith("/graph-search")) {
     if (mode === "refused") return send(403, {});
     if (mode === "disabled") return send(409, {});
@@ -516,7 +528,9 @@ try {
   );
   await start([auto]);
   assert.equal((await visible()).facts[0].evidence.length, 1);
-  assert.deepEqual((await call("auto-databases", {profile:"ao"})).databases, [{id:"west",name:"West"}]);
+  assert.deepEqual((await call("auto-databases", { profile: "ao" })).databases, [
+    { id: "west", name: "West" },
+  ]);
   const ao = await sourceAdd({ kind: "auto", profile: "ao", database: "west" });
   assert.equal(
     (await call("catalog-scan", { revision: rev, source: ao })).report.model.concepts.length,
@@ -588,7 +602,193 @@ try {
   pass(
     "Bridge quantity retained, duplicate FK deduplicated, 1/3 name match excluded, catalog add/remove + rerun",
   );
-  await db`grant insert on ${db(reader)}.orders to ${db(reader)}`;
+  {
+    const original = id;
+    const field = (id, label, kind = "text", key = false) => ({
+      id,
+      label,
+      kind,
+      key,
+      required: key,
+    });
+    const combined = await call("create", {
+      name: "多源采购 " + reader,
+      draft: {
+        concepts: [
+          {
+            id: "supplier",
+            label: "供方",
+            props: [field("site", "站点", "text", true), field("code", "代码", "text", true)],
+          },
+          {
+            id: "order",
+            label: "订单",
+            props: [field("number", "订单号", "number", true), field("fee", "金额", "number")],
+          },
+        ],
+        relations: [
+          {
+            id: "vendor",
+            from: "order",
+            to: "supplier",
+            label: "下单给",
+            inverse: "供货订单",
+            min: 0,
+            many: false,
+          },
+        ],
+        measures: [
+          { id: "sum", concept: "order", field: "fee", label: "实付合计", fn: "sum", unit: "元" },
+        ],
+      },
+    });
+    id = combined.id;
+    const ready = await call("provision", { revision: 1 });
+    const request = await call("submit", { revision: ready.revision });
+    await call("publish", { revision: ready.revision, cr: request.cr });
+    const supplier = await call("write", {
+      version: 1,
+      concept: "supplier",
+      values: { site: "A", code: "S01" },
+    });
+    for (const [number, fee] of [
+      [1, 10],
+      [4, 25],
+    ])
+      await call("write", {
+        version: 1,
+        concept: "order",
+        values: { number, fee, vendor: supplier.id },
+      });
+    const setupDb = async (name, profile) =>
+      (await call("source-add", { name, config: { kind: "postgres", profile, schema: reader } }))
+        .source;
+    const blocked = await setupDb("仅扫描", "pg");
+    assert.deepEqual((await call("query-catalog")).external, []);
+    const feed = (site) => ({
+      ...pgSource,
+      id: "pg" + site,
+      queryTables: [
+        {
+          model: id,
+          schema: reader,
+          table: "suppliers",
+          concept: "supplier",
+          fields: { site: "site", code: "code" },
+          where: [{ column: "site", equals: site }],
+        },
+        {
+          model: id,
+          schema: reader,
+          table: "orders",
+          concept: "order",
+          fields: { number: "id", fee: "amount" },
+          links: { vendor: ["site", "code"] },
+          where: [{ column: "site", equals: site }],
+        },
+      ],
+    });
+    await start([auto, wk, pgSource, feed("A"), feed("B")]);
+    const aSource = await setupDb("采购站点甲", "pgA"),
+      bSource = await setupDb("采购站点乙", "pgB");
+    const qPlan = (sources, workspace = false, extra = {}, bad) =>
+      call(
+        "query-plan",
+        { question: "实付合计", federation: { sources, workspace }, ...extra },
+        bad,
+      );
+    const execute = (plan, bad) =>
+      call("query-execute", { trace: plan.trace, signature: plan.signature }, bad);
+    await qPlan([blocked], false, {}, /SCOPE_DENIED/);
+    await qPlan([aSource, aSource], false, {}, /SCOPE_DENIED/);
+    await qPlan([src], false, {}, /SOURCE_DISABLED/);
+    const single = await execute(await qPlan([aSource]));
+    assert.equal(single.value, 10);
+    assert.equal(single.count, 1);
+    assert.ok(!JSON.stringify(single).includes("private-value"));
+    const both = await execute(
+      await qPlan([aSource, bSource], false, { intent: { group: "site" } }),
+    );
+    assert.equal(both.value, 20);
+    assert.deepEqual(both.groups.map((g) => g.key).sort(), ["A", "B"]);
+    const joined = await execute(await qPlan([aSource, bSource], true));
+    assert.equal(joined.cost.sources, 2);
+    assert.equal(joined.cost.externalRows, 4);
+    assert.equal(joined.cost.duplicates, 2);
+    assert.ok(joined.cost.planningMs >= 0);
+    const cancelled = await qPlan([aSource]);
+    await call("query-cancel", { trace: cancelled.trace });
+    await execute(cancelled, /取消/);
+    const masked = await qPlan([aSource], false, {
+      intent: { metric: "sum", filters: [{ field: "number", value: "1" }] },
+    });
+    const [audit] = await db`select plan,stats from ont_query_runs where id=${masked.trace}`;
+    assert.ok(audit.plan.filters.encrypted);
+    assert.ok(!JSON.stringify(audit).includes('"value"'));
+    assert.equal((await execute(masked)).value, 10);
+    const sensitive = await call(
+      "catalog-scan",
+      { revision: (await current()).model.revision, source: aSource },
+      /SCOPE_DENIED/,
+    );
+    assert.equal(joined.value, 45);
+    assert.equal(joined.count, 3);
+    assert.equal(joined.fusion.duplicates, 2);
+    assert.ok(
+      Object.values(joined.origins).some(
+        (list) => list.includes("workspace") && list.includes(aSource),
+      ),
+    );
+    const next = await call("query-plan", {
+      previous: { trace: joined.trace, signature: joined.signature },
+      question: "按订单号分组",
+    });
+    assert.equal((await execute(next)).groups.length, 3);
+    pass(
+      "M12-10 plan filter encrypted, cost receipt verified, cancelled plan rejected and schema scan denied on query-only profile",
+    );
+    const stale = await qPlan([aSource]);
+    await db`update ${db(reader)}.orders set amount=19 where id=1`;
+    await execute(stale, /数据已变化/);
+    const conflict = await qPlan([aSource], true);
+    assert.equal(conflict.status, "clarify");
+    assert.deepEqual(conflict.fusion.conflicts[0].fields, ["金额"]);
+    assert.ok(!conflict.signature);
+    assert.equal((await execute(await qPlan([aSource]))).value, 19);
+    await db`update ${db(reader)}.orders set amount=10 where id=1`;
+    const revoked = await qPlan([aSource]);
+    await call("source-toggle", { source: aSource, disabled: true });
+    await execute(revoked, /SOURCE_DISABLED/);
+    await call("source-toggle", { source: aSource, disabled: false });
+    await db.begin(async (t) => {
+      await t`lock table ${t(reader)}.orders in access exclusive mode`;
+      await qPlan([aSource], false, {}, /EXTERNAL_TIMEOUT/);
+    });
+    const web = await chromium.launch({ channel: "msedge", headless: true });
+    try {
+      const page = await web.newPage({ viewport: { width: 1440, height: 980 } });
+      page.setDefaultTimeout(30000);
+      await page.goto(url + "/ontology?open=" + combined.namespace + "&questions=1");
+      await page.getByText(/查询数据来源 · 工作区/).click();
+      await page.getByLabel(/采购站点甲/).check();
+      await page.getByLabel(/采购站点乙/).check();
+      await page.getByLabel("业务问题").fill("实付合计");
+      await page.getByRole("button", { name: "生成计划", exact: true }).click();
+      await page.getByText(/重复 2 条/).waitFor();
+      await page.getByRole("button", { name: "执行计划", exact: true }).click();
+      await page.locator(".oq-value").filter({ hasText: "45" }).waitFor();
+      await page.screenshot({ path: out + "external.png", fullPage: true });
+    } finally {
+      await web.close();
+    }
+    pass(
+      "M12-07/08 Edge PostgreSQL two scoped feeds and workspace: 10+10+25=45, composite links, two duplicate records, conflict, changed rows, timeout, disabled source and follow-up",
+    );
+    const privileged = await qPlan([aSource]);
+    await db`grant insert on ${db(reader)}.orders to ${db(reader)}`;
+    await execute(privileged, /READ_ONLY_REQUIRED/);
+    id = original;
+  }
   await assert.rejects(pgScan(), /READ_ONLY_REQUIRED/);
   await db`revoke insert,select on ${db(reader)}.orders from ${db(reader)}`;
   await call("import-apply", { run: pgReport.run, revision: rev }, /SCOPE_DENIED/);

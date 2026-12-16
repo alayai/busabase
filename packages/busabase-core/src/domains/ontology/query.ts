@@ -54,6 +54,8 @@ export type Citation = {
   cr: string | null;
 };
 export type Answer = {
+  fusion?:import("./fusion").FusionSummary;
+  origins?:Record<string,string[]>;
   status: Status;
   message: string;
   options?: Ref[];
@@ -482,7 +484,7 @@ function evaluate(m: Model, rows: Row[], q: Intent): Result {
     for (const row of populations.get(r.from) ?? []) {
       for (const id of new Set(idsOf(row.values[r.id]))) {
         const other = byId.get(id);
-        if (other?.concept !== r.to || other.id === row.id) continue;
+        if (other?.concept !== r.to || (other.id === row.id&&!r.self)) continue;
         if (++edgeCount > graphLimits.edges) throw new GraphLimit();
         push(row, other, r.id, r.label, false);
         push(other, row, r.id, r.inverse, true);

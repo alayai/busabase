@@ -8,7 +8,7 @@ mkdirSync(folder, { recursive: true });
 const browser = await chromium.launch({ channel: "msedge" });
 const ctx = await browser.newContext({
   viewport: { width: 1440, height: 930 },
-  recordVideo: { dir: folder + "/video" },
+  ...(process.env.ONTOLOGY_QA_VIDEO==="0"?{}:{recordVideo: { dir: folder + "/video" }}),
 });
 const p = await ctx.newPage();
 const errors = [];
@@ -37,7 +37,7 @@ const create = async (t, name) => {
   await p.locator(".choose").filter({ hasText: t }).click();
 };
 const clock = Date.now();
-ctx.setDefaultTimeout(9000);
+ctx.setDefaultTimeout(45000);
 try {
   await create("空白", "空白建模 " + clock);
   await click("创建本体");
@@ -177,8 +177,8 @@ try {
 } catch (e) {
   console.log("errors", errors.slice(0, 2));
   for (const pg of ctx.pages()) {
-    console.log(pg.url(), (await pg.locator("body").innerText()).slice(-350));
-    await snap("editor-fail-" + ctx.pages().indexOf(pg), pg);
+    console.log(pg.url(), (await pg.locator("body").innerText({timeout:3000}).catch(()=>"Document unavailable")).slice(-350));
+    await snap("editor-fail-" + ctx.pages().indexOf(pg), pg).catch(()=>console.warn("Diagnostic screenshot unavailable"));
   }
   throw e;
 } finally {

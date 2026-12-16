@@ -1,5 +1,5 @@
 import "server-only";
-import { createHmac, randomBytes, randomUUID } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { and, desc, eq, gt, inArray } from "drizzle-orm";
 import { z } from "zod";
 import {
@@ -12,19 +12,21 @@ import { getDb } from "../../db";
 import { CURRENT_USER_ID } from "../../logic/kernel";
 import { assertNodePermission, assertNodeVisible } from "../../logic/node-acl";
 import { ensureReady } from "../../logic/seed";
-import { activeModel, visibleEvidence } from "./assertions";
+import { activeModel, visibleEvidence, sourceFor } from "./assertions";
+import { externalChoices, externalSnapshot } from "./external-query";
 import { hash } from "./connectors";
-import {chat,localModel} from "./ai";
-import {interpret} from "./query-language";
-import {followUp} from "./follow-up";
+import { chat, localModel } from "./ai";
+import { interpret } from "./query-language";
+import { followUp } from "./follow-up";
 import { bindings, digest, fail, inspect } from "./merge";
-import {executeMetric,supportsMetric} from "./metrics-sql";
-import {compileReadPlan,readReceipt} from "./read-plan";
+import { executeMetric, supportsMetric } from "./metrics-sql";
+import { compileReadPlan, readReceipt } from "./read-plan";
 import { canonical, modelSchema, type Row } from "./model";
 import {
   type Answer,
   type Citation,
   executeIntent,
+  nonQuery,
   directMetric,
   formula,
   glossary,
@@ -44,14 +46,21 @@ export const queryActions = z.enum([
   "metric-certify",
   "query-ask",
 ]);
+const federation = z.strictObject({
+  sources: z.array(z.string().min(1).max(150)).min(1).max(3),
+  workspace: z.boolean(),
+});
 const input = z
   .object({
     action: queryActions,
     id: z.string().min(1).max(150),
     question: z.string().trim().max(500).default(""),
     intent: intentSchema.optional(),
-    assist:z.literal(true).optional(),
-    previous:z.strictObject({trace:z.string().uuid(),signature:z.string().length(64)}).optional(),
+    assist: z.literal(true).optional(),
+    federation: federation.optional(),
+    previous: z
+      .strictObject({ trace: z.string().uuid(), signature: z.string().length(64) })
+      .optional(),
     trace: z.string().uuid().optional(),
     signature: z.string().length(64).optional(),
     expected: z.number().finite().optional(),
@@ -60,6 +69,38 @@ const input = z
   })
   .strict();
 const secret = randomBytes(32);
+// Filter literals are needed only for live plans and follow-ups. Their lifetime
+// is bounded by the same process as the signing key.
+const dataKey = randomBytes(32);
+function protect(plan: Record<string, unknown>, id: string) {
+  if (!Array.isArray(plan.filters) || !plan.filters.length) return plan;
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", dataKey, iv);
+  cipher.setAAD(Buffer.from(id));
+  const body = Buffer.concat([cipher.update(JSON.stringify(plan.filters)), cipher.final()]);
+  return {
+    ...plan,
+    filters: { encrypted: Buffer.concat([iv, cipher.getAuthTag(), body]).toString("base64") },
+  };
+}
+function loadIntent(run: typeof runs.$inferSelect) {
+  if (Array.isArray(run.plan.filters)) return intentSchema.parse(run.plan);
+  try {
+    const blob = Buffer.from(
+      z.strictObject({ encrypted: z.string() }).parse(run.plan.filters).encrypted,
+      "base64",
+    );
+    const cipher = createDecipheriv("aes-256-gcm", dataKey, blob.subarray(0, 12));
+    cipher.setAAD(Buffer.from(run.id));
+    cipher.setAuthTag(blob.subarray(12, 28));
+    const filters = JSON.parse(
+      Buffer.concat([cipher.update(blob.subarray(28)), cipher.final()]).toString("utf8"),
+    );
+    return intentSchema.parse({ ...run.plan, filters });
+  } catch {
+    fail("计划已失效，请重新生成");
+  }
+}
 const watermark = (rows: Row[]) => hash(rows.map((x) => [x.id, x.head]).sort());
 const sign = (r: typeof runs.$inferSelect) =>
   createHmac("sha256", secret)
@@ -77,6 +118,7 @@ const sign = (r: typeof runs.$inferSelect) =>
         r.stats.parser,
         r.stats.modelCalls,
         r.stats.parent,
+        r.stats.federation,
         r.watermark,
         r.expires.getTime(),
       ]),
@@ -89,11 +131,19 @@ export async function queryRequest(
   signal?: AbortSignal,
 ): Promise<unknown> {
   const q = input.parse(raw);
-  if(q.previous&&(q.action!=="query-plan"||surface!=="web"||q.intent||q.assist||!q.question))
+  if (q.federation && (q.action !== "query-plan" || q.previous || surface !== "web"))
+    fail("请在工作台生成新的来源查询计划");
+  if (
+    q.previous &&
+    (q.action !== "query-plan" || surface !== "web" || q.intent || q.assist || !q.question)
+  )
     fail("追问需要使用已执行的工作台查询，请重新提问");
-  if(q.assist&&(q.action!=="query-plan"||surface!=="web"||!localModel()))
+  if (q.assist && (q.action !== "query-plan" || surface !== "web" || !localModel()))
     fail("本机模型解析仅适用于已启用模型的工作台查询计划");
-  if(q.action==="query-execute"&&(q.question||q.intent||q.draft||q.expected!==undefined||q.revision!==undefined))
+  if (
+    q.action === "query-execute" &&
+    (q.question || q.intent || q.draft || q.expected !== undefined || q.revision !== undefined)
+  )
     fail("执行时只接受原计划，请先重新规划");
   if (surface === "mcp" && !["query-ask", "query-catalog", "query-plan"].includes(q.action))
     fail("只读工具不支持此操作");
@@ -113,9 +163,26 @@ export async function queryRequest(
   ]);
   const trace = q.trace ?? randomUUID();
   const owned = and(scope, eq(runs.id, trace), eq(runs.policy, policy));
-  const [previous]=q.previous?await db.select().from(runs).where(and(scope,eq(runs.policy,policy),eq(runs.id,q.previous.trace),
-    inArray(runs.state,["answered","partial"]),gt(runs.expires,new Date()))):[];
-  if(q.previous&&(!previous||sign(previous)!==q.previous.signature||hash(previous.plan)!==previous.planHash))
+  const [previous] = q.previous
+    ? await db
+        .select()
+        .from(runs)
+        .where(
+          and(
+            scope,
+            eq(runs.policy, policy),
+            eq(runs.id, q.previous.trace),
+            inArray(runs.state, ["answered", "partial"]),
+            gt(runs.expires, new Date()),
+          ),
+        )
+    : [];
+  if (
+    q.previous &&
+    (!previous ||
+      sign(previous) !== q.previous.signature ||
+      hash(previous.plan) !== previous.planHash)
+  )
     fail("上次查询已失效，请重新生成计划");
   if (q.action === "query-cancel") {
     const [cancelled] = await db
@@ -134,18 +201,37 @@ export async function queryRequest(
   )
     fail("计划不可用，请重新规划");
   const start = Date.now();
-  let resolvedSql=previous?.stats.sqlMetric===true;
+  if (
+    q.action === "query-execute" &&
+    (existing?.state !== "planned" || existing.expires.getTime() <= start)
+  )
+    fail("计划已取消、已执行或已过期");
+  const selected =
+    q.federation ?? federation.nullish().parse((existing ?? previous)?.stats.federation);
+  if (selected && nonQuery(q.question))
+    return { status: "unanswerable", message: "仅支持只读查询", modelCalls: 0 };
+  if (selected && q.action === "metric-certify") fail("外部数据查询不能认证工作区样例");
+  const deadline = AbortSignal.timeout(60000);
+  const budget = signal ? AbortSignal.any([signal, deadline]) : deadline;
+  let resolvedSql = previous?.stats.sqlMetric === true;
   const check = async () => {
-    signal?.throwIfAborted();
+    budget.throwIfAborted();
     await assertNodeVisible(modelId);
-    return activeModel(db,modelId,undefined,m=>{
-      if(executing)return existing?.stats.sqlMetric===true;
-      if(q.action==="query-catalog")return true;
-      if(q.assist||previous)return resolvedSql;
-      const intent=q.intent??intentSchema.parse({});
-      const parsed=q.question?directMetric(m,q.question,intent):parseIntent(m,[],"",intent);
-      return !!parsed && !("status" in parsed) && supportsMetric(m,parsed);
+    const snapshot = await activeModel(db, modelId, undefined, (m) => {
+      if (selected) return false;
+      if (executing) return existing?.stats.sqlMetric === true;
+      if (q.action === "query-catalog") return true;
+      if (q.assist || previous) return resolvedSql;
+      const intent = q.intent ?? intentSchema.parse({});
+      const parsed = q.question
+        ? directMetric(m, q.question, intent)
+        : parseIntent(m, [], "", intent);
+      return !!parsed && !("status" in parsed) && supportsMetric(m, parsed);
     });
+    const fusion = selected
+      ? await externalSnapshot(db, modelId, snapshot.body, snapshot.rows, selected, budget)
+      : undefined;
+    return { ...snapshot, rows: fusion?.rows ?? snapshot.rows, fusion };
   };
   try {
     if (q.action === "metric-preview") {
@@ -162,7 +248,7 @@ export async function queryRequest(
     }
     let live = await check();
     const { body, rows, version } = live;
-    let stamp = live.validation?.stamp??watermark(rows);
+    let stamp = live.fusion?.stamp ?? live.validation?.stamp ?? watermark(rows);
     const modelDigest = digest(body);
     if (q.action === "query-catalog") {
       const history = await db
@@ -193,48 +279,82 @@ export async function queryRequest(
             };
           }) ?? [],
         paths: body.paths ?? [],
-        parserModel:surface==="web"?localModel():null,
+        parserModel: surface === "web" ? localModel() : null,
+        external: surface === "web" ? await externalChoices(db, modelId, body) : [],
         modelCalls: 0,
       };
     }
     let job = existing;
     if (!executing) {
-      const base=q.intent??intentSchema.parse({});
-      if(previous&&(previous.version!==version||previous.watermark!==stamp))
+      if (live.fusion?.summary.conflicts.length)
+        return {
+          status: "clarify",
+          message: "同一业务键的字段值存在冲突，已停止汇总。请选择单个来源或核对原始记录。",
+          fusion: live.fusion.summary,
+          version,
+          modelCalls: 0,
+        };
+      const base = q.intent ?? intentSchema.parse({});
+      if (previous && (previous.version !== version || previous.watermark !== stamp))
         fail("上次查询的版本或数据已变化，请重新提问");
-      const follow=previous?followUp(body,intentSchema.parse(previous.plan),q.question):undefined;
-      const model=q.assist?localModel():null;
-      const suggestion=model?await interpret(body,rows,q.question,base,async(instructions,content,format)=>{
-        await assertCurrent();
-        const limit=AbortSignal.timeout(30000);
-        return chat(model,instructions,content,format,signal?AbortSignal.any([limit,signal]):limit);
-      }):undefined;
-      const parsed=follow??suggestion?.parsed??parseIntent(body,rows,q.question,base);
-      if(previous&&!("status" in parsed)&&resolvedSql&&!supportsMetric(body,parsed)){
-        resolvedSql=false;
-        live=await check();
-        if(live.version!==version||digest(live.body)!==modelDigest)fail("上次查询已失效，请重新提问");
-        const refreshed=await activeModel(db,modelId,version,()=>true);
-        if(refreshed.validation?.stamp!==previous.watermark)fail("查询数据已变化，请重新提问");
-        stamp=watermark(live.rows);
+      const follow = previous ? followUp(body, loadIntent(previous), q.question) : undefined;
+      const model = q.assist ? localModel() : null;
+      const suggestion = model
+        ? await interpret(body, rows, q.question, base, async (instructions, content, format) => {
+            await assertCurrent();
+            const limit = AbortSignal.timeout(30000);
+            return chat(
+              model,
+              instructions,
+              content,
+              format,
+              signal ? AbortSignal.any([limit, signal]) : limit,
+            );
+          })
+        : undefined;
+      const parsed = follow ?? suggestion?.parsed ?? parseIntent(body, rows, q.question, base);
+      if (previous && !("status" in parsed) && resolvedSql && !supportsMetric(body, parsed)) {
+        resolvedSql = false;
+        live = await check();
+        if (live.version !== version || digest(live.body) !== modelDigest)
+          fail("上次查询已失效，请重新提问");
+        const refreshed = await activeModel(db, modelId, version, () => true);
+        if (refreshed.validation?.stamp !== previous.watermark) fail("查询数据已变化，请重新提问");
+        stamp = watermark(live.rows);
       }
-      const modelCalls=suggestion?.modelCalls??0;
-      const parser=previous?"follow-up":modelCalls?model:"rules";
-      if(modelCalls){
-        const current=await check();
-        if(current.version!==version||digest(current.body)!==modelDigest||watermark(current.rows)!==stamp)
+      const modelCalls = suggestion?.modelCalls ?? 0;
+      const parser = previous ? "follow-up" : modelCalls ? model : "rules";
+      if (modelCalls) {
+        const current = await check();
+        if (
+          current.version !== version ||
+          digest(current.body) !== modelDigest ||
+          (current.fusion?.stamp ?? watermark(current.rows)) !== stamp
+        )
           fail("解析期间版本或数据发生变化，请重新提问");
-        if(!("status" in parsed)&&supportsMetric(body,parsed)){
-          resolvedSql=true;
-          live=await check();
-          if(live.version!==version||digest(live.body)!==modelDigest||!live.validation)
+        if (!selected && !("status" in parsed) && supportsMetric(body, parsed)) {
+          resolvedSql = true;
+          live = await check();
+          if (live.version !== version || digest(live.body) !== modelDigest || !live.validation)
             fail("指标映射已变化，请重新提问");
-          stamp=live.validation.stamp;
+          stamp = live.validation.stamp;
         }
       }
       if (!("status" in parsed)) {
-        if ((parsed.term&&(parsed.metric||parsed.root||parsed.target||parsed.path||parsed.evidence||parsed.filters.length||parsed.month||parsed.group||parsed.offset))||
-          (parsed.candidate&&!parsed.evidence)||(parsed.target&&(parsed.metric||!parsed.root)))
+        if (
+          (parsed.term &&
+            (parsed.metric ||
+              parsed.root ||
+              parsed.target ||
+              parsed.path ||
+              parsed.evidence ||
+              parsed.filters.length ||
+              parsed.month ||
+              parsed.group ||
+              parsed.offset)) ||
+          (parsed.candidate && !parsed.evidence) ||
+          (parsed.target && (parsed.metric || !parsed.root))
+        )
           fail("查询参数组合不一致，请重新规划");
         const knownTerms = glossary(body);
         if (
@@ -250,33 +370,50 @@ export async function queryRequest(
           fail("查询引用已失效，请刷新并重新选择");
       }
       const blocked = "status" in parsed;
-      const compiled=blocked?undefined:compileReadPlan(body,rows,parsed,live.validation?"postgres":"model");
+      const compiled = blocked
+        ? undefined
+        : compileReadPlan(body, rows, parsed, live.validation ? "postgres" : "model");
+      if (compiled && live.fusion) compiled.federation = live.fusion.summary;
       const plan = blocked
         ? { blocked: parsed.status }
         : Object.fromEntries(Object.entries(parsed).filter(([, v]) => v !== undefined));
-      const savePlan = (conn: typeof db) => conn
-        .insert(runs)
-        .values({
-          ...identity,
-          id: randomUUID(),
-          version,
-          policy,
-          plan,
-          stats:{sqlMetric:!!live.validation,compiledHash:compiled?hash([modelDigest,compiled]):null,parser,modelCalls,parent:previous?.id??null},
-          planHash: hash(plan),
-          watermark: stamp,
-          state: blocked ? parsed.status : "planned",
-          expires: new Date(Date.now() + 120000),
-        })
-        .returning();
+      const planId = randomUUID();
+      const stored = protect(plan, planId);
+      budget.throwIfAborted();
+      const savePlan = (conn: typeof db) =>
+        conn
+          .insert(runs)
+          .values({
+            ...identity,
+            id: planId,
+            version,
+            policy,
+            plan: stored,
+            stats: {
+              planningMs: Date.now() - start,
+              sqlMetric: !!live.validation,
+              compiledHash: compiled ? hash([modelDigest, compiled]) : null,
+              parser,
+              modelCalls,
+              parent: previous?.id ?? null,
+              federation: selected ?? null,
+            },
+            planHash: hash(stored),
+            watermark: stamp,
+            state: blocked ? parsed.status : "planned",
+            expires: new Date(Date.now() + 120000),
+          })
+          .returning();
       // A concurrent grant change invalidates existing plans. Serialize new
       // inserts with that change, without holding the lock during execution.
-      const [created] = teamScope() ? await db.transaction(async tx => {
-        const conn = tx as unknown as typeof db;
-        await lockCurrentGrant(conn);
-        return savePlan(conn);
-      }) : await savePlan(db);
-      if (blocked) return { ...parsed, trace: created.id, version,parser,modelCalls };
+      const [created] = teamScope()
+        ? await db.transaction(async (tx) => {
+            const conn = tx as unknown as typeof db;
+            await lockCurrentGrant(conn);
+            return savePlan(conn);
+          })
+        : await savePlan(db);
+      if (blocked) return { ...parsed, trace: created.id, version, parser, modelCalls };
       job = created;
       if (q.action === "query-plan")
         return {
@@ -286,18 +423,24 @@ export async function queryRequest(
           expires: job.expires,
           plan,
           status: "planned",
-          parser,modelCalls,matched:suggestion?.matched,parent:previous?.id,
-          engine:live.validation?"postgres":"model",
-          compiled,compiledHash:job.stats.compiledHash,
-          planHash:job.planHash,
+          parser,
+          modelCalls,
+          matched: suggestion?.matched,
+          parent: previous?.id,
+          engine: live.validation ? "postgres" : "model",
+          compiled,
+          compiledHash: job.stats.compiledHash,
+          planHash: job.planHash,
           watermark: stamp,
         };
     }
     if (job.version !== version || job.watermark !== stamp || job.expires.getTime() <= Date.now())
       fail("计划已过期或版本、数据已变化，请重新规划");
-    const intent = intentSchema.parse(job.plan);
-    const compiled=compileReadPlan(body,rows,intent,live.validation?"postgres":"model");
-    if(job.stats.compiledHash!==hash([modelDigest,compiled]))fail("已发布口径或执行计划发生变化，请重新规划");
+    const intent = loadIntent(job);
+    const compiled = compileReadPlan(body, rows, intent, live.validation ? "postgres" : "model");
+    if (live.fusion) compiled.federation = live.fusion.summary;
+    if (job.stats.compiledHash !== hash([modelDigest, compiled]))
+      fail("已发布口径或执行计划发生变化，请重新规划");
     const metric = body.measures?.find((x) => x.id === intent.metric);
     if (q.action === "metric-certify") {
       await assertNodePermission(modelId, "write");
@@ -324,9 +467,13 @@ export async function queryRequest(
       .returning();
     if (!claimed) fail("计划已取消、已执行或已过期");
     try {
-      const plan=live.validation?(await bindings(db,body)).plans.find(p=>p.c.id===metric?.concept):undefined;
-      if(live.validation&&!plan)fail("指标映射发生变化，请刷新");
-      const result = plan?await executeMetric(db,body,plan,intent):executeIntent(body, rows, intent);
+      const plan = live.validation
+        ? (await bindings(db, body)).plans.find((p) => p.c.id === metric?.concept)
+        : undefined;
+      if (live.validation && !plan) fail("指标映射发生变化，请刷新");
+      const result = plan
+        ? await executeMetric(db, body, plan, intent)
+        : executeIntent(body, rows, intent);
       const answer: Answer = result.answer;
       if (intent.term) {
         const [latest] = await db
@@ -348,7 +495,11 @@ export async function queryRequest(
       }
       if (intent.evidence && answer.status === "answered" && !teamScope()?.denied.length) {
         const all = !intent.metric && !intent.root && !intent.term;
-        const evidence = await visibleEvidence(db, modelId, 20, signal,{version,scope:all?undefined:result.scope,candidate:intent.candidate});
+        const evidence = await visibleEvidence(db, modelId, 20, budget, {
+          version,
+          scope: all ? undefined : result.scope,
+          candidate: intent.candidate,
+        });
         const refs = new Map(rows.map((r) => [r.id, reference(body, r).label]));
         const citations: Citation[] = [];
         for (const x of evidence.items) {
@@ -365,7 +516,9 @@ export async function queryRequest(
           if (!relation) continue;
           const e = x.evidence;
           citations.push({
-            source:x.source,revision:e.revision,assertion:x.assertion??undefined,
+            source: x.source,
+            revision: e.revision,
+            assertion: x.assertion ?? undefined,
             candidate: x.id,
             claim: refs.get(c.subject) + " → " + relation.label + " → " + refs.get(c.object),
             document: e.document,
@@ -400,43 +553,74 @@ export async function queryRequest(
       }
       await assertCurrent();
       const latest = await check();
-      if (latest.version !== version || (latest.validation?.stamp??watermark(latest.rows)) !== stamp)
+      if (
+        latest.version !== version ||
+        (latest.fusion?.stamp ?? latest.validation?.stamp ?? watermark(latest.rows)) !== stamp
+      )
         fail("查询期间版本或数据已变化，请重新规划");
-      const receipt=readReceipt(compiled,answer);
+      budget.throwIfAborted();
+      const receipt = readReceipt(compiled, answer);
       const stats = {
-        compiledHash:job.stats.compiledHash,receipt,
-        sqlMetric:!!plan,
+        cost: {
+          sources: selected?.sources.length ?? 0,
+          externalRows: live.fusion?.summary.sources.reduce((n, v) => n + v.records, 0) ?? 0,
+          duplicates: live.fusion?.summary.duplicates ?? 0,
+          modelCalls: job.stats.modelCalls,
+          planningMs: job.stats.planningMs,
+          executionMs: Date.now() - start,
+        },
+        compiledHash: job.stats.compiledHash,
+        receipt,
+        federation: selected ?? null,
+        sqlMetric: !!plan,
         ms: Date.now() - start,
-        modelCalls:job.stats.modelCalls,parser:job.stats.parser,parent:job.stats.parent,
+        modelCalls: job.stats.modelCalls,
+        parser: job.stats.parser,
+        parent: job.stats.parent,
         modelCost: 0,
         records: answer.count ?? 0,
         evidenceIds: answer.citations?.map((c) => c.candidate) ?? [],
         valueDigest: typeof answer.value === "number" ? resultDigest(answer.value) : null,
       };
-      const [finished] = await db
-        .update(runs)
-        .set({ state: answer.status, stats })
-        .where(and(where, eq(runs.state, "executing"), gt(runs.expires, new Date())))
-        .returning();
+      const [finished] = await db.transaction(async (tx) => {
+        const conn = tx as unknown as typeof db;
+        await lockCurrentGrant(conn);
+        for (const source of selected?.sources ?? []) await sourceFor(conn, modelId, source, true);
+        budget.throwIfAborted();
+        return tx
+          .update(runs)
+          .set({ state: answer.status, stats })
+          .where(and(where, eq(runs.state, "executing"), gt(runs.expires, new Date())))
+          .returning();
+      });
       if (!finished) fail("计划已取消或过期");
       return {
         ...answer,
+        fusion: live.fusion?.summary,
+        origins: live.fusion
+          ? Object.fromEntries(
+              (answer.records ?? []).map((r) => [r.id, live.fusion!.provenance.get(r.id)]),
+            )
+          : undefined,
         trace: job.id,
         version,
         signature: sign(job),
         watermark: stamp,
         planHash: job.planHash,
         elapsed: stats.ms,
-        engine:plan?"postgres":"model",
-        compiledHash:job.stats.compiledHash,receipt,
+        cost: stats.cost,
+        engine: plan ? "postgres" : "model",
+        compiledHash: job.stats.compiledHash,
+        receipt,
         readAt: new Date().toISOString(),
         plan: intent,
-        modelCalls:stats.modelCalls,parser:stats.parser,
+        modelCalls: stats.modelCalls,
+        parser: stats.parser,
       };
     } catch (e) {
       await db
         .update(runs)
-        .set({ state: signal?.aborted ? "cancelled" : "failed" })
+        .set({ state: budget.aborted ? "cancelled" : "failed" })
         .where(and(where, eq(runs.state, "executing")));
       throw e;
     }

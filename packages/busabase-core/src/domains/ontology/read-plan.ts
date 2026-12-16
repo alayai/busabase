@@ -3,6 +3,7 @@ import { formula, glossary, reference, graphLimits, type Answer, type Intent } f
 
 export type Engine = "postgres" | "model";
 export type ReadPlan = {
+  federation?:import("./fusion").FusionSummary;
   retrieval?: {
     scope: "candidate" | "result" | "publication";
     state: "approved";

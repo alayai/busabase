@@ -33,6 +33,15 @@ export const unavailable = (code: string): never => {
   throw new SourceError(code);
 };
 export const message = (e: unknown) => (e instanceof SourceError ? e.code : "SOURCE_UNAVAILABLE");
+const identifier=z.string().regex(/^[\p{L}_][\p{L}\p{N}_]*$/u).max(63);
+const definitionId=z.string().regex(/^[a-z][a-z0-9_-]{0,60}$/);
+export const queryTable=z.strictObject({
+  model:z.string().min(1).max(150),
+  schema:identifier,table:identifier,concept:definitionId,
+  fields:z.record(definitionId,identifier),
+  links:z.record(definitionId,z.array(identifier).min(1).max(8)).default({}),
+  where:z.array(z.strictObject({column:identifier,equals:z.string().max(250)})).max(8).default([]),
+});
 const profile = z
   .object({
     id: z.string().regex(/^[a-z0-9_-]{1,60}$/i),
@@ -44,6 +53,7 @@ const profile = z
     tenant: z.string().max(100).default(""),
     auth: z.enum(["api-key", "bearer"]).optional(),
     timeout: z.number().int().min(500).max(30000).default(7000),
+    queryTables:z.array(queryTable).min(1).max(40).optional(),
   })
   .strict();
 export type Profile = z.infer<typeof profile>;

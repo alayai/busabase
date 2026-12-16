@@ -1,8 +1,8 @@
 # New Ontology · 团队候选版
 
-**[手工测试手册](docs/ontology/MANUAL_TEST.md)** · [10 分钟检查现有连接](docs/ontology/MANUAL_TEST.md#route-a) · [固定样例练习](docs/ontology/MANUAL_TEST.md#route-b) · [真实三方联调](docs/ontology/MANUAL_TEST.md#route-c)
+**[图文手工测试手册 · 11 个 Case](docs/ontology/MANUAL_TEST.md)** · [Case 1 检查现有连接](docs/ontology/MANUAL_TEST.md#case1) · [Case 3 固定样例练习](docs/ontology/MANUAL_TEST.md#case3) · [Case 6 三方接入](docs/ontology/MANUAL_TEST.md#case6) · [Case 11 文档修订](docs/ontology/MANUAL_TEST.md#case11)
 
-[中文问答与追问](docs/ontology/M12_LANGUAGE.md) · [协同建模与查询验收](docs/ontology/M11_M12_READ.md) · [当前只读质检问答](http://127.0.0.1:15443/ontology?open=mf7b0eedd&questions=1) · [双来源建模](http://127.0.0.1:15420/ontology?open=m70359606&discovery=1)
+[外部 PostgreSQL 与多源查询](docs/ontology/M12_EXTERNAL.md) · [中文问答与追问](docs/ontology/M12_LANGUAGE.md) · [当前只读质检问答](http://127.0.0.1:15443/ontology?open=ma0d13654&questions=1) · [双来源建模](http://127.0.0.1:15420/ontology?open=m70359606&discovery=1)
 
 [M11～M13 目标和开发顺序](docs/ontology/M1113_PLAN.md) · [首批交付与复跑](docs/ontology/M11_ACCEPTANCE.md) · [协同建模操作](docs/ontology/THREE_SYSTEMS_MANUAL.md#M11) · [增量同步与工作区映射](docs/ontology/M11_SYNC.md)
 

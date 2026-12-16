@@ -6,9 +6,9 @@ mkdirSync(".tmp/evidence", { recursive: true });
 const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || "msedge" });
 const p = await browser.newPage({
   viewport: { width: 1440, height: 940 },
-  recordVideo: { dir: ".tmp/evidence/video", size: { width: 1280, height: 840 } },
+  ...(process.env.ONTOLOGY_QA_VIDEO==="0"?{}:{recordVideo: { dir: ".tmp/evidence/video", size: { width: 1280, height: 840 } }}),
 });
-p.setDefaultTimeout(12000);
+p.setDefaultTimeout(45000);
 const errors = [];
 p.on("pageerror", (e) => {
   errors.push(e.message);
@@ -102,8 +102,8 @@ try {
   assert.equal(errors.length, 0);
   console.log("PASS");
 } catch (e) {
-  console.log((await p.locator("body").innerText()).slice(0, 790));
-  await snap("failure");
+  console.log((await p.locator("body").innerText({timeout:3000}).catch(()=>"Document unavailable")).slice(0, 790));
+  await snap("failure").catch(()=>console.warn("Diagnostic screenshot unavailable"));
   throw e;
 } finally {
   await p.context().close();

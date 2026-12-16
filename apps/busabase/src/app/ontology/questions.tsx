@@ -21,8 +21,9 @@ import "./questions.css";
 
 type Props = { info: Info; draft: Model; locked: boolean; change: (m: Model) => void };
 type Plan = { trace: string; signature: string; expires: string; version: number; plan: Intent; engine:"postgres"|"model";planHash:string;compiled:ReadPlan;compiledHash:string;parser:string;modelCalls:number;matched?:string };
-type Reply = Answer & Partial<Plan> & { elapsed?: number; readAt?: string; watermark?: string;receipt?:ReturnType<typeof readReceipt> };
+type Reply = Answer & Partial<Plan> & { elapsed?: number; readAt?: string; watermark?: string;receipt?:ReturnType<typeof readReceipt>;cost?:{sources:number;externalRows:number;duplicates:number;modelCalls:number;planningMs:number;executionMs:number} };
 type Catalog = {
+  external?:{id:string;name:string;objects:string[]}[];
   parserModel?:string|null;
   metrics: { id: string; label: string; formula: string; certified: boolean; test?: string }[];
 };
@@ -405,11 +406,22 @@ function RuleEditor({ draft: m, change, locked, info }: Props) {
     </fieldset>
   );
 }
+function FusionInfo({data}:{data:NonNullable<Answer["fusion"]>}){
+ const names=(ids:string[])=>ids.map(id=>id==="workspace"?"工作区":data.sources.find(s=>s.id===id)?.name).join("、");
+ return <div style={{overflowWrap:"anywhere"}}>
+   <strong>{data.workspace?"工作区与外部 PostgreSQL":"外部 PostgreSQL"} · 只读</strong>
+   {data.sources.map(s=><p key={s.id}>{s.name} · {s.objects.join("、")} · {s.records} 条</p>)}
+   <p>按对象业务键去重后共 {data.unique} 条，重复 {data.duplicates} 条</p>
+   {data.conflicts.map((x,i)=><p key={i} role="alert">{x.object} · {x.fields.join("、")} 存在冲突 · {names(x.sources)}</p>)}
+ </div>
+}
 export function Questions(props: Props) {
   const { info } = props,
     { id, active } = info.model,
     m = info.history.find((x) => x.version === active)?.body;
   const [edit, toggle] = useState(!m),
+    [external,selectExternal]=useState<string[]>([]),
+    [workspace,setWorkspace]=useState(true),
     [follow,setFollow]=useState(""),
     [assist,setAssist]=useState(false),
     [question, type] = useState(""),
@@ -432,6 +444,7 @@ export function Questions(props: Props) {
   const controller = useRef<AbortController | null>(null);
   useEffect(() => {
     setAssist(false);
+    selectExternal([]);setWorkspace(true);list(undefined);
     if (active)
       request<Catalog>("query-catalog", { id })
         .then(list)
@@ -471,6 +484,7 @@ export function Questions(props: Props) {
     clear();
     const r = await send("query-plan", {
       question,
+      federation:external.length?{workspace,sources:external}:undefined,
       assist:assist&&catalog?.parserModel?true:undefined,
       intent: {
         metric: metric || undefined,
@@ -553,6 +567,18 @@ export function Questions(props: Props) {
                   <input type="checkbox" checked={assist} disabled={!question.trim()} onChange={e=>setAssist(e.target.checked)}/>
                   使用本机 AI 理解本次问题（{catalog.parserModel}），仅发送问题和已发布的候选术语
                 </label>}
+                {!!catalog?.external?.length&&<details>
+                  <summary>查询数据来源 · {external.length?external.length+" 个外部来源":"工作区"}</summary>
+                  {catalog.external.map(s=><label key={s.id} className="on-check">
+                    <input type="checkbox" checked={external.includes(s.id)} disabled={!external.includes(s.id)&&external.length>=3}
+                      onChange={e=>selectExternal(e.target.checked?[...external,s.id]:external.filter(x=>x!==s.id))}/>
+                    {s.name} · {s.objects.join("、")}
+                  </label>)}
+                  {!!external.length&&<label className="on-check">
+                    <input type="checkbox" checked={workspace} onChange={e=>setWorkspace(e.target.checked)}/>合并工作区记录
+                  </label>}
+                  <small>按已发布的业务键合并，冲突时停止汇总。外部记录只在查询期间读取。</small>
+                </details>}
                 <div className="oq-form">
                   <label>
                     指标
@@ -636,6 +662,7 @@ export function Questions(props: Props) {
               {plan && (
                 <div className="oq-block">
                   <h3>只读计划 · v{plan.version}</h3>
+                  {plan.compiled.federation&&<FusionInfo data={plan.compiled.federation}/>}
                   <p>问题解析 · {plan.modelCalls?"Ollama "+plan.parser+" · "+plan.matched:plan.parser==="follow-up"?"沿用上次查询并核实变更":"本地规则"}</p>
                   <p>Text to QL · {plan.engine==="postgres"?"PostgreSQL 指标聚合":"本体查询引擎"}{plan.plan.evidence?" · 核验已批准文档证据":""}</p>
                   <ol aria-label="只读执行步骤">
@@ -679,6 +706,7 @@ export function Questions(props: Props) {
                 <div className="oq-block" aria-live="polite">
                   <span className="on-badge">{status[answer.status]}</span>{" "}
                   <strong>{answer.message}</strong>
+                  {answer.fusion&&<FusionInfo data={answer.fusion}/>}
                   {!!answer.modelCalls&&<p>问题解析 · Ollama {answer.parser} · {answer.modelCalls} 次</p>}
                   {answer.plan?.evidence && answer.citations && (
                     <div className="oq-evidence-count">
@@ -689,6 +717,7 @@ export function Questions(props: Props) {
                   {answer.engine&&<p>执行引擎 · {answer.engine==="postgres"?"PostgreSQL 指标聚合":"本体查询引擎"}</p>}
                   {answer.receipt&&<details style={{overflowWrap:"anywhere"}}>
                     <summary>执行回执 · v{answer.version} · {answer.elapsed} 毫秒</summary>
+                    {answer.cost&&<p>规划 {answer.cost.planningMs} 毫秒 · 模型调用 {answer.cost.modelCalls} 次 · 外部来源 {answer.cost.sources} 个 · 快照 {answer.cost.externalRows} 条 · 合并重复 {answer.cost.duplicates} 条</p>}
                     <p>返回 {answer.receipt.returned} 条记录 · {answer.receipt.paths} 条关系路径 · {answer.receipt.citations} 条引用 · {answer.receipt.groups} 个分组{answer.receipt.truncated?" · 结果已截断":""}</p>
                     <p>查询编号 {answer.trace}</p><p>编译摘要 {answer.compiledHash}</p>
                   </details>}
@@ -734,6 +763,7 @@ export function Questions(props: Props) {
                       {answer.records.map((r) => (
                         <p key={r.id}>
                           {r.label}　<small>{r.head}</small>
+                          {answer.origins?.[r.id]&&<small> · {answer.origins[r.id].map(id=>id==="workspace"?"工作区":answer.fusion?.sources.find(s=>s.id===id)?.name).join("、")}</small>}
                         </p>
                       ))}
                     </details>
@@ -743,7 +773,7 @@ export function Questions(props: Props) {
                       type="button"
                       onClick={async()=>{
                         if(!answer.plan)return;
-                        const r=await send("query-plan",{intent:{...answer.plan,offset:answer.plan.offset+100}});
+                        const r=await send("query-plan",{intent:{...answer.plan,offset:answer.plan.offset+100},federation:answer.fusion?{workspace:answer.fusion.workspace,sources:answer.fusion.sources.map(s=>s.id)}:undefined});
                         if(r?.signature){clear();stage(r as Plan)}
                         else if(r)warn(r.message);
                       }}
@@ -811,7 +841,7 @@ export function Questions(props: Props) {
                       }}>生成追问计划</button>
                     </div>
                   )}
-                  {typeof answer.value === "number" && answer.status === "answered" && (
+                  {!answer.fusion&&typeof answer.value === "number" && answer.status === "answered" && (
                     <div className="oq-bar">
                       <label>
                         样例预期值{metricDef?.fn === "ratio" ? "（0 至 1）" : ""}
