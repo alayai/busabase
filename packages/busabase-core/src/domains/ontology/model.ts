@@ -300,7 +300,7 @@ export function validate(m: Model): Issue[] {
   }
   return errors;
 }
-export function checkRows(m: Model, rows: Row[]): Issue[] {
+export function checkRows(m: Model, rows: Row[], focus?:ReadonlySet<string>): Issue[] {
   const errors: Issue[] = [];
   const byId = new Map(rows.map((r) => [r.id, r]));
   for (const c of m.concepts.filter((x) => !x.abstract)) {
@@ -309,7 +309,7 @@ export function checkRows(m: Model, rows: Row[]): Issue[] {
     const seen = new Set<string>(),
       incoming = new Set<string>();
     const map = (v: unknown) => (typeof v === "string" ? normalize(v) : v);
-    for (const row of rows.filter((x) => x.concept === c.id)) {
+    for (const row of rows.filter((x) => x.concept === c.id && (!focus||focus.has(x.id)))) {
       const err = (code: string, detail: string) =>
         errors.push({ at: c.id, code, message: c.label + " · " + row.id + " · " + detail });
       for (const p of props) {

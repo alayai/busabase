@@ -44,6 +44,23 @@
   color: var(--accent);
   margin: 10px 0;
 }
+.on-app .oq pre.oq-intent {
+  background: #f7faf9;
+  color: var(--ink);
+  border: 1px solid var(--line);
+  padding: 12px;
+  border-radius: 7px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.oq-evidence-count {
+  padding: 8px 12px;
+  margin-top: 10px;
+  border-radius: 6px;
+  background: var(--tint);
+  color: var(--accent);
+}
 .oq summary {
   font-size: 14px;
   color: var(--accent);

@@ -18,5 +18,13 @@ Get-Content -LiteralPath .env.ontology.local | ForEach-Object {
 }
 node packages/previewfile-core/scripts/copy-viewer-assets.mjs apps/busabase/public
 if ($LASTEXITCODE) {throw 'Viewer assets could not be prepared'}
-Set-Location -LiteralPath 'apps/busabase'
-node ../../node_modules/next/dist/bin/next dev --hostname 127.0.0.1 -p 15420
+$worker = $null
+if ($env:ONTOLOGY_READ_ONLY -ne '1' -and $env:ONTOLOGY_TEAM -ne '1' -and $env:ONTOLOGY_WORKER -ne 'off') {
+  $worker = Start-Process -WindowStyle Hidden -PassThru -FilePath (Get-Command node.exe).Source -WorkingDirectory $PSScriptRoot -ArgumentList @('--conditions=react-server','--import','tsx','scripts/ontology-worker.mts')
+}
+try {
+  Set-Location -LiteralPath 'apps/busabase'
+  node ../../node_modules/next/dist/bin/next dev --hostname 127.0.0.1 -p 15420
+} finally {
+  if ($worker -and !$worker.HasExited) { $worker.Kill() }
+}

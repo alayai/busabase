@@ -37,6 +37,7 @@ import { Designer, Mappings } from "./designer";
 import { Instances } from "./instances";
 import { Integrations } from "./integrations";
 import { AiHistory } from "./ai";
+import {WorkflowGuide} from "./workflow-guide";
 import { Questions } from "./questions";
 import { type Account, TeamBar, TeamGate } from "./team";
 import { link, template } from "./templates";
@@ -107,6 +108,7 @@ function Workspace({ account }: { account?: Account }) {
     [issues, setIssues] = useState<Issue[]>([]),
     [compare, setCompare] = useState(0);
   const [preview, setPreview] = useState<Row[]>([]);
+  const [previewCounts,setPreviewCounts]=useState<Record<string,number>>({});
   const [conflict, setConflict] = useState<Info>();
   const [loading, setLoading] = useState(true);
   const model = info?.model,
@@ -135,7 +137,7 @@ function Workspace({ account }: { account?: Account }) {
       const why = e instanceof Error ? e.message : String(e);
       setError(why);
       if (model && /草稿已更新|草稿已修改|版本冲突/.test(why))
-        setConflict(await request<Info>("get", { id: model.id }).catch(() => undefined));
+        setConflict(await request<Info>("get", { id: model.id,compact:true }).catch(() => undefined));
       return false;
     } finally {
       mutex.current = false;
@@ -155,7 +157,7 @@ function Workspace({ account }: { account?: Account }) {
       setIssues([]);
       return;
     }
-    const data = await request<Info>("get", { id });
+    const data = await request<Info>("get", { id,compact:true });
     setInfo(data);
     setM(data.model.draft);
     setIssues([]);
@@ -187,9 +189,11 @@ function Workspace({ account }: { account?: Account }) {
         );
         if (found) {
           await reload(found.id, true);
-          if (url.searchParams.has("node"))
+          if(url.searchParams.has("discovery")&&editor)setTab(6);
+          else if(url.searchParams.has("questions")&&(editor||reviewer||permitted("reader")||permitted("record")))setTab(7);
+          else if (url.searchParams.has("node"))
             setTab(
-              url.searchParams.has("evidence") ? 5 : url.searchParams.has("discovery") ? 6 : 2,
+              url.searchParams.has("evidence") ? 5 : 2,
             );
         }
       }
@@ -251,14 +255,16 @@ function Workspace({ account }: { account?: Account }) {
   }
   function check() {
     execute(async () => {
-      const data = await request<{ issues: Issue[]; rows: Row[] }>("check", {
+      const data = await request<{ issues: Issue[]; rows: Row[]; check:{counts:Record<string,number>}; issueCount?:number }>("check", {
         id: model!.id,
         draft: m,
+        compact:true,
       });
       setIssues(data.issues);
       setPreview(data.rows);
+      setPreviewCounts(data.check.counts);
       if (data.issues.length)
-        throw Error("发现 " + data.issues.length + " 个问题，点击下方条目定位");
+        throw Error("发现 " + (data.issueCount??data.issues.length) + " 个问题，点击下方条目定位"+(data.issueCount && data.issueCount>100?"（展示前 100 项）":""));
     }, "模型与数据校验通过");
   }
   const active = list.filter((s) => !s.archived),
@@ -417,6 +423,7 @@ function Workspace({ account }: { account?: Account }) {
           )}
         </div>
       )}
+      {info&&model&&(editor||reviewer)&&[1,2,5,6,7].includes(tab)&&<WorkflowGuide key={model.id} draft={m} published={model.active} pending={locked} dirty={dirty} tab={tab} select={setTab} editor={editor}/>}
       {(error || msg || busy) && (
         <div role="status" className={error ? "on-alert" : "on-toast"}>
           {busy ? "正在处理…" : error || msg}
@@ -656,6 +663,7 @@ function Workspace({ account }: { account?: Account }) {
             <Mappings
               m={m}
               preview={preview}
+              counts={previewCounts}
               sources={info.sources}
               change={change}
               locked={locked || busy}

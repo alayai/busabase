@@ -1,0 +1,3 @@
+locator.waitFor: Timeout 12000ms exceeded.
+  - waiting for getByText('已回读').first() to be visible
+    at new-ontology\\scripts\ontology-browser.mjs:50:11 {

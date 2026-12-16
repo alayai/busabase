@@ -16,6 +16,7 @@ import {
 } from "./knowledge";
 import { canonical } from "./model";
 import type { ontSources } from "./schema";
+import {chunkPage,documentInfo,documentPage,wkId,wkPageSize} from "./weknora-browser";
 import { openConnection, type ConnectionInput } from "./connection-secret";
 
 export const hash = (value: unknown) =>
@@ -127,7 +128,7 @@ export function configured(s: SourceRow) {
   if (signature(c) !== s.config.signature) return unavailable("SCOPE_DENIED");
   return c;
 }
-const safeId = z.string().regex(/^[\p{L}\p{N}_:-][\p{L}\p{N}_.:-]{0,127}$/u);
+const safeId = wkId;
 const enc = (x: string) => encodeURIComponent(safeId.parse(x));
 async function http(p: ResolvedProfile, path: string, body?: object) {
   const key = p.token ?? process.env[p.credentialRef];
@@ -267,6 +268,29 @@ const chunk = ref.extend({
   content_revision: z.number().optional(),
 });
 type We = Extract<SourceConfig, { kind: "weknora" }>;
+const wkScope=(c:We)=>({kb:c.kb,tenant:resolveProfile(c).tenant});
+function parseWk<T>(fn:()=>T):T{
+  try{return fn()}catch(e){
+    return unavailable(e instanceof Error&&["SCOPE_DENIED","DOCUMENT_INACTIVE"].includes(e.message)?e.message:"BAD_CONTRACT");
+  }
+}
+export async function checkWkDocument(c:We,id:string){
+  const response=await wk(c,"/knowledge/"+enc(id));
+  return parseWk(()=>documentInfo(response.data,wkScope(c),id));
+}
+export async function browseWk(c:We,page:number,keyword:string,document?:string,sync=false){
+  const params=new URLSearchParams({page:String(page),page_size:String(wkPageSize)});
+  if(document){
+    const info=await checkWkDocument(c,document);
+    const reply=await wk(c,"/chunks/"+enc(document)+"?"+params);
+    return {...parseWk(()=>chunkPage(reply,wkScope(c),page,document,sync?hash:undefined)),document:info};
+  }
+  params.set("sort_by","updated_at");
+  params.set("sort_order","desc");
+  if(keyword)params.set("keyword",keyword);
+  const reply=await wk(c,"/knowledge-bases/"+enc(c.kb)+"/knowledge?"+params);
+  return parseWk(()=>documentPage(reply,wkScope(c),page));
+}
 export async function readSegment(
   s: SourceRow,
   locator: { document: string; chunk: string },
@@ -301,6 +325,7 @@ export async function readSegment(
     };
   }
   if (c.kind !== "weknora") return unavailable("BAD_SOURCE");
+  await checkWkDocument(c,locator.document);
   const data = chunk.safeParse((await wk(c, "/chunks/by-id/" + enc(locator.chunk))).data);
   if (!data.success) return unavailable("BAD_CONTRACT");
   const x = data.data,
@@ -358,6 +383,8 @@ export async function locate(s: SourceRow, t: Template, guard: () => Promise<voi
   await probeKnowledge(c);
   if (t.documents.length) {
     for (const doc of new Set(t.documents)) {
+      await guard();
+      await checkWkDocument(c,doc);
       for (let page = 1; page <= 10; page++) {
         await guard();
         const reply = await wk(c, "/chunks/" + enc(doc) + "?page=" + page + "&page_size=20");

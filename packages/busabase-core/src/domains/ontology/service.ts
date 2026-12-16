@@ -29,10 +29,10 @@ import {
   createUpdateChangeRequest,
 } from "../base/logic/record-ops";
 import { integrate } from "./integrations";
-import { assertOwnership, digest, fail, inspect, inspectDraft, receipt } from "./merge";
+import { instancePage, visibleModel, workbenchRows } from "./instance-page";
+import { assertOwnership, digest, fail, bindings, inspectDraft, inspectSummary, receipt } from "./merge";
 import {
   changes,
-  checkRows,
   initialValue,
   type Model,
   modelSchema,
@@ -49,6 +49,7 @@ export const input = z
       "list",
       "create",
       "get",
+      "instance-page",
       "save",
       "check",
       "provision",
@@ -66,6 +67,11 @@ export const input = z
       "reconcile",
     ]),
     id: z.string().default(""),
+    compact:z.boolean().optional(),
+    offset:z.number().int().min(0).max(1000000).optional(),
+    search:z.string().max(160).optional(),
+    refs:z.array(z.string().min(1).max(150)).min(1).max(200).optional(),
+    depth:z.number().int().min(1).max(3).optional(),
     name: z.string().trim().max(100).default(""),
     revision: z.number().int().optional(),
     draft: modelSchema.optional(),
@@ -102,15 +108,18 @@ async function catalog(): Promise<Source[]> {
       })),
   }));
 }
-async function provision(model: Model, namespace: string) {
+async function provision(model: Model, namespace: string, timings:Record<string,number>) {
+  const start=Date.now();
   const errors = validate(model);
   if (errors.length) fail(errors[0].message);
   const m = structuredClone(model);
   const concrete = m.concepts.filter((c) => !c.abstract);
+  const existingBases=concrete.some(c=>!c.base)?await listBases({fields:"links"}):[];
+  timings.catalogMs=Date.now()-start;
   for (const c of concrete) {
     if (c.base) continue;
     const slug = "ont-" + namespace + "-" + c.id.replaceAll("_", "-");
-    const existing = (await listBases()).find((b) => b.slug === slug);
+    const existing = existingBases.find((b) => b.slug === slug);
     if (existing && existing.description !== "ontology/" + namespace + "/" + c.id)
       fail("表名冲突，请手动绑定");
     const b =
@@ -133,6 +142,8 @@ async function provision(model: Model, namespace: string) {
     c.base = b.id;
     c.strict = true;
   }
+  timings.tablesMs=Date.now()-start-timings.catalogMs;
+  const fieldsStart=Date.now();
   for (const c of concrete) {
     let base = await getBase(c.base);
     if (!base) fail(c.label + " 绑定的表已不可用");
@@ -164,6 +175,7 @@ async function provision(model: Model, namespace: string) {
         base.fields.find((f) => f.slug === item.id)?.id ?? fail("未找到字段 " + item.label);
     }
   }
+  timings.fieldsMs=Date.now()-fieldsStart;
   return m;
 }
 async function versions(db: DbInstance, modelId: string) {
@@ -252,9 +264,10 @@ export async function handle(raw: unknown, signal?: AbortSignal): Promise<unknow
   const { model, node } = item;
   await assertNodePermission(
     q.id,
-    teamMode() && ["get", "download", "export-model"].includes(header.action) ? "read" : "write",
+    teamMode() && ["get", "instance-page", "download", "export-model"].includes(header.action) ? "read" : "write",
   );
   if (q.action === "integration") return integrate(db, model, actor, raw, signal);
+  if(q.action==="instance-page")return instancePage(db,q);
   const current = () => {
     if (q.revision !== model.revision) fail("草稿已更新，请刷新后比较。未覆盖其他修改。");
   };
@@ -278,11 +291,11 @@ export async function handle(raw: unknown, signal?: AbortSignal): Promise<unknow
         account.roles.includes("source") &&
         !account.roles.some((r) => ["reader", "record", "modeler", "reviewer"].includes(r));
       if (!active && !sourceOnly) fail("没有可见的发布版");
-      const body = structuredClone(
+      const body = visibleModel(structuredClone(
         !sourceOnly && active ? active.body : ({ concepts: [], relations: [] } as Model),
-      );
+      ));
       const live =
-        active && !sourceOnly ? await inspect(db, active.body) : { rows: [], issues: [] };
+        active && !sourceOnly ? await workbenchRows(db, active.body,q.compact) : { rows: [], issues: [] };
       const denied = new Set(account.denied);
       const blocked = new Set(
         body.concepts
@@ -300,14 +313,10 @@ export async function handle(raw: unknown, signal?: AbortSignal): Promise<unknow
       body.relations = body.relations.filter(
         (r) => !denied.has(r.id) && !blocked.has(r.from) && !blocked.has(r.to),
       );
-      if (denied.size) {
-        body.measures = [];
-        body.paths = [];
-      }
       body.attachments = body.attachments?.filter((a) => sourceAllowed(a.id));
       const visible = restrictRows(
         body,
-        live.rows.filter((r) => !blocked.has(r.concept)),
+        live.rows.filter((r) => body.concepts.some(c=>c.id===r.concept)),
       );
       return {
         model: { ...model, pending: null, revision: 0, restoredFrom: null, draft: body },
@@ -318,6 +327,7 @@ export async function handle(raw: unknown, signal?: AbortSignal): Promise<unknow
         sources: [],
         live: {
           rows: visible,
+          ...("counts" in live?{counts:live.counts}:{}),
           issues: live.issues.length
             ? [{ at: "", code: "RESTRICTED", message: "数据需要复核" }]
             : [],
@@ -330,7 +340,7 @@ export async function handle(raw: unknown, signal?: AbortSignal): Promise<unknow
         activeDigest: "",
       };
     }
-    const live = active ? await inspect(db, active.body) : { rows: [], issues: [] };
+    const live = active ? await workbenchRows(db, active.body,q.compact) : { rows: [], issues: [] };
     const assets = await db
       .select({
         id: ontAssets.id,
@@ -440,11 +450,11 @@ export async function handle(raw: unknown, signal?: AbortSignal): Promise<unknow
     if (!active) fail("发布版本已改变");
     const c = active.concepts.find((c) => c.id === q.concept && !c.abstract);
     if (!c?.base) fail("请先绑定业务表");
-    const { rows, issues } = await inspect(db, active);
+    const { issues } = await bindings(db, active);
     if (issues.some((e) => e.code === "BINDING_DRIFT")) fail("表结构已变化，请先修订映射");
     const base = await getBase(c.base);
     if (!base) fail("原表已归档");
-    const row = rows.find((r) => r.concept === c.id && r.id === q.row);
+    const row=q.row?(await instancePage(db,{id:q.id,version:q.version,refs:[q.row]})).rows.find(r=>r.concept===c.id):undefined;
     if (q.row && (!row || row.head !== q.head)) fail("记录已经变化，请刷新");
     const next = { ...row?.values, ...q.values };
     const payload: Record<string, unknown> = {};
@@ -454,10 +464,9 @@ export async function handle(raw: unknown, signal?: AbortSignal): Promise<unknow
       if (!field) fail("字段绑定失效");
       if (next[el.id] !== undefined) payload[field.slug] = next[el.id];
     }
-    const batch = rows.filter((r) => r.id !== q.row);
-    if (q.action === "write")
-      batch.push({ id: q.row ?? "new", head: "", concept: c.id, values: next });
-    const errors = checkRows(active, batch);
+    const mutationId=q.row??"new";
+    const {issues:errors}=await inspectSummary(db,q.id,active,true,false,{id:mutationId,
+      next:q.action==="write"?{id:mutationId,head:"",concept:c.id,values:next}:undefined});
     if (errors.length) fail(errors[0].message);
     const message = "业务本体 · " + node.name + " · " + c.label;
     if (q.action === "delete") {
@@ -487,8 +496,18 @@ export async function handle(raw: unknown, signal?: AbortSignal): Promise<unknow
   }
   if (q.action === "check") {
     const draft = q.draft ?? model.draft;
-    const result = await inspectDraft(db, q.id, draft);
+    const result = await inspectDraft(db, q.id, draft,false,q.compact?"sample":"all");
     const entry = await receipt(db, q.id, model.revision, draft, "preview", result);
+    if(q.compact && result.rows.length>200){
+      const sampled=new Map<string,number>();
+      const rows=result.rows.filter(r=>{
+        const n=sampled.get(r.concept)??0;
+        if(n>=5)return false;
+        sampled.set(r.concept,n+1);
+        return true;
+      });
+      return {issues:result.issues.slice(0,100),rows,check:entry,issueCount:result.issues.length};
+    }
     return { ...result, check: entry };
   }
   current();
@@ -620,9 +639,10 @@ export async function handle(raw: unknown, signal?: AbortSignal): Promise<unknow
   const restore =
     q.action === "restore" ? (await versions(db, q.id)).find((v) => v.version === q.version) : null;
   if (!["save", "restore", "provision"].includes(q.action)) fail("无效操作");
+  const timings:Record<string,number>={};
   const draft =
     q.action === "provision"
-      ? await provision(model.draft, model.namespace)
+      ? await provision(model.draft, model.namespace,timings)
       : q.action === "restore"
         ? restore?.body
         : q.draft;
@@ -637,5 +657,5 @@ export async function handle(raw: unknown, signal?: AbortSignal): Promise<unknow
     .where(and(scope, eq(ontModels.revision, model.revision), isNull(ontModels.pending)))
     .returning();
   if (!saved) fail("草稿已修改，请刷新");
-  return saved;
+  return q.action==="provision"?{...saved,timings}:saved;
 }

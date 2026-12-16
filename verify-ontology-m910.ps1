@@ -1,7 +1,9 @@
 param(
     [switch]$ReuseBuild,
     [switch]$TrialWeKnora,
-    [switch]$ProbeAuto
+    [switch]$ProbeAuto,
+    [switch]$Scale,
+    [switch]$Final
 )
 $ErrorActionPreference = 'Stop'
 Push-Location -LiteralPath $PSScriptRoot
@@ -35,7 +37,11 @@ try {
     if (!$TrialWeKnora) { $env:ONTOLOGY_M9_WK_TOKEN = $null }
     $options = @()
     if ($ProbeAuto) { $options += '--probe-auto' }
+    if ($Scale) { $options += '--scale' }
+    if ($Final) { $options += '--final' }
+    $ErrorActionPreference = 'Continue'
     & $node --env-file=.env.ontology.local scripts/ontology-m910.mjs @options
+    $ErrorActionPreference = 'Stop'
     if ($LASTEXITCODE) { throw 'M9 / M10 verification failed' }
 } finally {
     $env:ONTOLOGY_M9_WK_TOKEN = $oldToken

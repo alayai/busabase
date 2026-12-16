@@ -20,7 +20,7 @@ export type Info = {
     restoredFrom: number | null;
   };
   sources: Source[];
-  live: { issues: Issue[]; rows: Row[] };
+  live: { issues: Issue[]; rows: Row[]; counts?:Record<string,number> };
   history: {
     body: Model;
     version: number;

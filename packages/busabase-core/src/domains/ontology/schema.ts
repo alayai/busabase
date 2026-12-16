@@ -1,4 +1,5 @@
 import {
+  index,
   integer,
   jsonb,
   pgTable,
@@ -11,6 +12,20 @@ import { busabaseChangeRequests, busabaseNodes } from "../../db/schema";
 import type { Model } from "./model";
 
 const stamp = () => timestamp("created_at", { withTimezone: true }).defaultNow().notNull();
+// Derived per-model data. The empty record ID carries the validated schema and head digest.
+export const ontValidationIndex=pgTable("ont_validation_index",{
+  space:text("space_id").notNull(),
+  model:text("model_id").notNull(),
+  row:text("record_id").notNull(),
+  base:text("base_id").notNull(),
+  head:text("head_id").notNull(),
+  keys:text("keys").array().notNull(),
+  targets:text("targets").array().notNull(),
+},t=>[
+  primaryKey({columns:[t.space,t.model,t.row]}),
+  index("ont_validation_keys_idx").using("gin",t.keys),
+  index("ont_validation_targets_idx").using("gin",t.targets),
+]);
 export const ontMembers = pgTable(
   "ont_members",
   {

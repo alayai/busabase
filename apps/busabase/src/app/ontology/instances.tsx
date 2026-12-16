@@ -10,6 +10,7 @@ import {
 import { ArrowRight, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 import type { Info } from "./client";
+import { InstancePicker, useGraph, usePage } from "./instance-picker";
 export function Instances({
   info,
   readOnly = false,
@@ -27,7 +28,12 @@ export function Instances({
     [depth, setDepth] = useState(1),
     [key, setKey] = useState("");
   const m = info.history[0]?.body;
-  const rows = info.live.rows;
+  const [focused, focus] = useState<Row>();
+  const paged = !!info.live.counts;
+  const concept = type || m?.concepts.find((c) => !c.abstract)?.id || "";
+  const { data, error } = usePage(info, concept, search, page);
+  const graph = useGraph(info, concept, selected, depth);
+  const rows = paged ? (data?.rows ?? []) : info.live.rows;
   if (!m?.concepts.some((c) => !c.abstract))
     return (
       <div className="on-empty">
@@ -38,13 +44,23 @@ export function Instances({
   const types = m.concepts.filter((c) => !c.abstract);
   const c = types.find((x) => x.id === type) || types[0],
     props = propsOf(m, c);
-  const current = rows.find((r) => r.id === selected);
-  const list = rows.filter(
-    (x) =>
-      x.concept === c.id &&
-      Object.values(x.values).join(" ").toLowerCase().includes(search.toLowerCase()),
-  );
-  const expand = traverse(m, rows, selected, depth);
+  const current = paged
+    ? focused?.id === selected
+      ? focused
+      : undefined
+    : rows.find((r) => r.id === selected);
+  const list = paged
+    ? rows
+    : rows.filter(
+        (x) =>
+          x.concept === c.id &&
+          Object.values(x.values).join(" ").toLowerCase().includes(search.toLowerCase()),
+      );
+  const total = paged ? (data?.total ?? 0) : list.length;
+  const offset = paged ? (data?.offset ?? 0) : page * 50;
+  const expand = paged
+    ? (graph.data ?? { steps: [], truncated: false })
+    : traverse(m, rows, selected, depth);
   function show(r: Row) {
     const x = m.concepts.find((c) => c.id === r.concept)!;
     return (
@@ -57,11 +73,14 @@ export function Instances({
     );
   }
   function open(r: Row) {
+    focus(r);
     setType(r.concept);
-    setPage(0);
+    if (!paged || r.concept !== c.id) {
+      setPage(0);
+      setSearch("");
+    }
     setSelected(r.id);
     setValues(r.values);
-    setSearch("");
   }
   const base = info.sources.find((s) => s.id === c.base);
   const payload = {
@@ -76,9 +95,11 @@ export function Instances({
         <div>
           <h2>实例探索</h2>
           <p>使用发布版本 v{info.model.active} · 点击记录查看正反向关系</p>
+          {paged && <small>服务端分页 · 筛选覆盖全部记录 · 实时预览未执行全表约束校验</small>}
         </div>
         <input
           placeholder="搜索当前表"
+          maxLength={160}
           value={search}
           onChange={(e) => {
             setPage(0);
@@ -126,7 +147,7 @@ export function Instances({
               setSearch("");
             }}
           >
-            {x.label} · {rows.filter((r) => r.concept === x.id).length}
+            {x.label} · {info.live.counts?.[x.id] ?? rows.filter((r) => r.concept === x.id).length}
           </button>
         ))}
       </div>
@@ -137,13 +158,17 @@ export function Instances({
             <strong>{d.label}</strong>{" "}
             {info.live.issues.length
               ? "数据异常，暂停计算"
-              : (measure(d, list)?.toLocaleString("zh-CN", {
-                  style: d.fn === "ratio" ? "percent" : "decimal",
-                  maximumFractionDigits: 8,
-                }) ?? "无数据") +
-                " " +
-                (d.fn === "ratio" ? "" : d.unit)}
-            <small>按当前筛选 · {list.length} 条记录</small>
+              : paged && !data
+                ? "—"
+                : paged && !Object.hasOwn(data?.metrics ?? {}, d.id)
+                  ? "请在指标与问答中查询完整口径"
+                  : ((paged ? data?.metrics[d.id] : measure(d, list))?.toLocaleString("zh-CN", {
+                      style: d.fn === "ratio" ? "percent" : "decimal",
+                      maximumFractionDigits: 8,
+                    }) ?? "无数据") +
+                    " " +
+                    (d.fn === "ratio" ? "" : d.unit)}
+            <small>按当前筛选 · {total} 条记录</small>
           </div>
         ))}
       <div className="on-split">
@@ -160,8 +185,12 @@ export function Instances({
               </tr>
             </thead>
             <tbody>
-              {list.slice(page * 50, (page + 1) * 50).map((r) => (
-                <tr key={r.id} className={current === r ? "current" : ""} onClick={() => open(r)}>
+              {(paged ? list : list.slice(offset, offset + 50)).map((r) => (
+                <tr
+                  key={r.id}
+                  className={current?.id === r.id ? "current" : ""}
+                  onClick={() => open(r)}
+                >
                   {props.map((p) => (
                     <td key={p.id}>{String(r.values[p.id] ?? "—")}</td>
                   ))}
@@ -174,22 +203,28 @@ export function Instances({
               ))}
             </tbody>
           </table>
-          {list.length > 50 && (
+          {total > 50 && (
             <div className="on-line">
-              <button type="button" disabled={page === 0} onClick={() => setPage(page - 1)}>
-                上一页
-              </button>
-              {page + 1} / {Math.ceil(list.length / 50)}
               <button
                 type="button"
-                disabled={(page + 1) * 50 >= list.length}
-                onClick={() => setPage(page + 1)}
+                disabled={offset === 0}
+                onClick={() => setPage(offset / 50 - 1)}
+              >
+                上一页
+              </button>
+              {offset / 50 + 1} / {Math.ceil(total / 50)}
+              <button
+                type="button"
+                disabled={offset + 50 >= total}
+                onClick={() => setPage(offset / 50 + 1)}
               >
                 下一页
               </button>
             </div>
           )}
-          {!list.length && (
+          {error && <p role="alert">{error}</p>}
+          {paged && !data && !error && <p>正在读取当前页…</p>}
+          {(!paged || data) && !list.length && (
             <div className="on-empty">
               <p>暂无匹配的{c.label}记录</p>
             </div>
@@ -250,34 +285,48 @@ export function Instances({
               ))}
               {m.relations
                 .filter((r) => r.from === c.id)
-                .map((r) => (
-                  <label key={r.id}>
-                    {r.label}
-                    {!!r.min && " *"}
-                    <select
-                      aria-label={r.label + (r.min ? " *" : "")}
-                      multiple={r.many}
-                      value={r.many ? idsOf(values[r.id]) : String(values[r.id] ?? "")}
-                      onChange={(e) =>
-                        setValues({
-                          ...values,
-                          [r.id]: r.many
-                            ? [...e.target.selectedOptions].map((o) => o.value)
-                            : e.target.value || null,
-                        })
+                .map((r) =>
+                  paged ? (
+                    <InstancePicker
+                      key={r.id + "-" + selected}
+                      info={info}
+                      label={r.label + (r.min ? " *" : "")}
+                      target={r.to}
+                      ids={idsOf(values[r.id])}
+                      many={r.many}
+                      onChange={(ids) =>
+                        setValues({ ...values, [r.id]: r.many ? ids : (ids[0] ?? null) })
                       }
-                    >
-                      {!r.many && <option value="">请选择</option>}
-                      {rows
-                        .filter((x) => x.concept === r.to)
-                        .map((x) => (
-                          <option key={x.id} value={x.id}>
-                            {show(x)}
-                          </option>
-                        ))}
-                    </select>
-                  </label>
-                ))}
+                    />
+                  ) : (
+                    <label key={r.id}>
+                      {r.label}
+                      {!!r.min && " *"}
+                      <select
+                        aria-label={r.label + (r.min ? " *" : "")}
+                        multiple={r.many}
+                        value={r.many ? idsOf(values[r.id]) : String(values[r.id] ?? "")}
+                        onChange={(e) =>
+                          setValues({
+                            ...values,
+                            [r.id]: r.many
+                              ? [...e.target.selectedOptions].map((o) => o.value)
+                              : e.target.value || null,
+                          })
+                        }
+                      >
+                        {!r.many && <option value="">请选择</option>}
+                        {rows
+                          .filter((x) => x.concept === r.to)
+                          .map((x) => (
+                            <option key={x.id} value={x.id}>
+                              {show(x)}
+                            </option>
+                          ))}
+                      </select>
+                    </label>
+                  ),
+                )}
             </fieldset>
             <div className="on-line">
               <button
@@ -321,14 +370,16 @@ export function Instances({
                   </select>
                 </div>
                 {expand.steps.map((s) => {
-                  const row = rows.find((x) => x.id === s.id)!;
+                  const row = (graph.data?.rows ?? rows).find((x) => x.id === s.id)!;
                   return (
                     <button type="button" className="on-path" key={s.id} onClick={() => open(row)}>
                       {s.level} · {s.via} → {show(row)}
                     </button>
                   );
                 })}
-                {!expand.steps.length && <p>没有关联记录</p>}
+                {graph.error && <p role="alert">{graph.error}</p>}
+                {paged && !graph.data && !graph.error && <p>正在读取关联路径…</p>}
+                {(!paged || graph.data) && !expand.steps.length && <p>没有关联记录</p>}
                 {expand.truncated && <p>已达到 200 个节点或 500 次关系遍历上限</p>}
                 <p className="on-hint">记录版本 {current.head}</p>
                 {current.cr && (

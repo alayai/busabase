@@ -34,6 +34,7 @@ export async function POST(request: NextRequest) {
       ![
         "list",
         "get",
+        "instance-page",
         "sources",
         "candidates",
         "query-catalog",

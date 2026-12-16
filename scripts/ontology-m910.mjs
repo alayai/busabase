@@ -83,7 +83,16 @@ assert.ok(!(await fetch(url).catch(() => null)), "QA port busy");
 const fd = openSync(".tmp/m910-server.log", "a");
 const app = spawn(
   process.execPath,
-  ["../../node_modules/next/dist/bin/next", "start", "--hostname", host, "-p", String(port)],
+  [
+    "--require",
+    "../../scripts/ontology-qa-memory.cjs",
+    "../../node_modules/next/dist/bin/next",
+    "start",
+    "--hostname",
+    host,
+    "-p",
+    String(port),
+  ],
   { cwd: "apps/busabase", env, windowsHide: true, stdio: ["ignore", fd, fd] },
 );
 closeSync(fd);
@@ -330,12 +339,25 @@ try {
     trace: result.trace,
     edge: browser.version(),
   });
+  await checkMultiDocument(source);
   await browser.close();
   browser = undefined;
 
+  await checkWorker(id, pred);
   if (wk) await checkWeKnora();
   await checkScale();
+  if (process.argv.includes("--final")) {
+    const { finalChecks } = await import("./ontology-m910-final.mjs");
+    await finalChecks({ post, seed, env, pg, token, url, out, pass, chromium,postgres });
+  }
+  if (process.argv.includes("--scale")) {
+    const { scaleRun } = await import("./ontology-m910-scale.mjs");
+    await scaleRun({ pg, post, seed, token, out, pass, url, source });
+  }
   if (process.argv.includes("--probe-auto")) await probeExistingAuto();
+  const memory = JSON.parse(readFileSync(".tmp/m93-memory.json", "utf8"));
+  assert.equal(memory.pid, app.pid);
+  report.peakServerRssMiB = Math.ceil(memory.peakRss / 1048576);
   report.finished = new Date();
   pass("completed");
 } catch (e) {
@@ -358,6 +380,79 @@ try {
   app.kill();
 }
 
+async function checkWorker(id, predicate) {
+  const text = merges[1].num + " 对应 " + merges[1].sha.slice(0, 8) + "。";
+  const { doc } = await post("doc-create", { id, name: "第二份合并凭据", data: text });
+  const { source } = await post("source-add", {
+    id,
+    name: "后台合并凭据",
+    config: { kind: "doc", doc },
+  });
+  const request = {
+    id,
+    source,
+    version: 1,
+    template: { predicates: [predicate] },
+    key: randomUUID(),
+  };
+  const task = await post("extract-run", request);
+  assert.equal(task.state, "queued");
+  const worker = (override = {}) => {
+    const r = spawnSync(
+      process.execPath,
+      [
+        "--conditions=react-server",
+        "--import",
+        "tsx",
+        "scripts/ontology-worker.mts",
+        "--once",
+        "--model=" + id,
+      ],
+      {
+        env: { ...env, ...override },
+        windowsHide: true,
+        encoding: "utf8",
+        timeout: 90000,
+      },
+    );
+    return { status: r.status, state: r.stdout?.trim() };
+  };
+  const db = postgres(pg.href, { max: 1 });
+  try {
+    const read = async () =>
+      (await db`select state,checkpoint,attempt from ont_jobs where id=${task.id}`)[0];
+    const before = (await post("candidates", { id })).items.length;
+    assert.equal(worker({ ONTOLOGY_READ_ONLY: "1" }).status, 1);
+    assert.equal((await read()).state, "queued");
+    await db`update ont_jobs set state='running',lease='qa-paused',lease_until=now()+interval '2 minutes' where id=${task.id}`;
+    assert.equal(worker().state, "extraction idle");
+    await db`update ont_jobs set lease_until=now()-interval '1 second' where id=${task.id}`;
+    const result = worker();
+    assert.equal(result.status, 0, result.state);
+    assert.equal(result.state, "extraction done");
+    const finished = await read();
+    assert.equal(finished.checkpoint, 1);
+    assert.equal(finished.state, "done");
+    const items = (await post("candidates", { id })).items;
+    assert.equal(items.length, before + 1);
+    assert.equal(items.filter((x) => x.text === text && x.status === "pending").length, 1);
+    assert.equal((await post("extract-run", request)).id, task.id);
+    assert.equal((await post("candidates", { id })).items.length, items.length);
+    const revoked = await post("extract-run", { ...request, key: randomUUID() });
+    await post("source-toggle", { id, source, disabled: true });
+    assert.equal(worker().state, "extraction idle");
+    assert.equal(
+      (await db`select state from ont_jobs where id=${revoked.id}`)[0].state,
+      "cancelled",
+    );
+    await post("source-toggle", { id, source, disabled: false });
+    pass("关闭 Edge 后独立进程接续过期租约，维护模式、活跃租约和撤权任务未执行，候选无重复", {
+      checkpoint: finished.checkpoint,
+    });
+  } finally {
+    await db.end();
+  }
+}
 async function checkWeKnora() {
   const { id } = await post("create", { name: `WeKnora 质检 ${token}` });
   const { source } = await post("source-add", {
@@ -467,13 +562,127 @@ async function probeExistingAuto() {
   report.services.auto = "existing connection, read-only";
   pass("Auto-Ontology 已登记连接只读扫描，未写日常模型，未发送给 AI", { objects });
 }
+async function checkMultiDocument(source) {
+  const { id } = await post("create", { name: "多文档复核 " + token });
+  const docs = [];
+  for (const text of [
+    "合并请求的请求编号必填。代码提交以提交编号唯一标识。",
+    "合并请求的请求编号可选。合并请求对应代码提交。",
+  ]) {
+    const { doc } = await post("doc-create", { id, name: "草案 " + (docs.length + 1), data: text });
+    const added = await post("source-add", {
+      id,
+      name: "草案 " + (docs.length + 1),
+      config: { kind: "doc", doc },
+    });
+    const ctx = await post("ai-context", { id, evidence: { source: added.source } });
+    docs.push({ source: added.source, fingerprint: ctx.fingerprint });
+  }
+  const goal =
+    "请描述合并请求和代码提交的含义。合并请求按请求编号唯一标识，代码提交按提交编号唯一标识。以目录为准，保留已有对应关系。无需新关系和指标。";
+  const input = { id, revision: 1, bases: source.bases, goal, consent: true };
+  await post("ai-preview", { ...input, documents: [docs[0], docs[0]] }, true);
+  await post(
+    "ai-preview",
+    { ...input, documents: [docs[0], { ...docs[1], fingerprint: "0".repeat(64) }] },
+    true,
+  );
+  await page.goto(url + "/ontology?node=" + id);
+  await button("建模建议").click();
+  await page.getByLabel("AI 自动建模").check();
+  await page.getByLabel("扫描或导入").selectOption("base");
+  for (const b of source.state.sources.filter((s) => source.bases.includes(s.id)))
+    await page.locator(".oi-bases label").filter({ hasText: b.slug }).locator("input").check();
+  await page.getByLabel("业务建模需求").fill(goal);
+  for (const doc of docs) {
+    await page.getByLabel("建模文档").selectOption(doc.source);
+    await check("ai-context", () => button("核对原文").click());
+  }
+  await page.getByText("合并请求的请求编号可选。合并请求对应代码提交。", { exact: true }).waitFor();
+  await page.getByLabel(/确认将需求/).check();
+  const preview = await check("ai-preview", () => button("生成 AI 建模建议").click());
+  const ai = preview.report.ai;
+  assert.equal(ai.documents.length, 2);
+  const field = ai.basis.find((b) => b.label === "属性 · 合并请求 · 请求编号");
+  assert.ok(field.column && field.conflict);
+  assert.deepEqual(
+    field.matches.map((m) => m.index),
+    [0, 1],
+  );
+  assert.ok(!JSON.stringify(ai).includes("合并请求的请求编号可选。"));
+  const apply = {
+    id,
+    revision: 1,
+    run: preview.run,
+    selected: preview.changes.filter((d) => d.state === "add").map((d) => d.path),
+  };
+  const acknowledged = ai.basis.filter((b) => b.conflict).map((b) => b.id);
+  assert.match(await post("import-apply", apply, true), /冲突/);
+  await post("source-toggle", { id, source: docs[1].source, disabled: true });
+  assert.match(await post("import-apply", { ...apply, acknowledged }, true), /SOURCE_DISABLED/);
+  assert.equal((await post("get", { id })).model.revision, 1);
+  await post("source-toggle", { id, source: docs[1].source, disabled: false });
+  await button("仅选全部新增").click();
+  assert.ok(await button(/应用至草稿/).isDisabled());
+  const row = page.locator("tr").filter({ hasText: "文档对必填约束的要求不同" }).first();
+  await row.getByText(/原文定位/).click();
+  await row.getByRole("button", { name: /文档 2/ }).click();
+  await row.getByText("合并请求的请求编号可选。", { exact: true }).waitFor();
+  await shot("05-conflict");
+  for (const checkbox of await page.getByLabel(/已复核文档冲突/).all()) await checkbox.check();
+  await check("import-apply", () => button(/应用至草稿/).click());
+  await page.getByText(/已采纳 .* 项至草稿/).waitFor();
+  await button("审阅与版本").click();
+  await page.getByText("AI 建模依据与采纳记录").click();
+  await page
+    .getByText(/文档对必填约束的要求不同 · 已人工确认/)
+    .first()
+    .waitFor();
+  await button("回查建模原文 1").click();
+  await page
+    .getByText(/合并请求的请求编号必填。代码提交/)
+    .first()
+    .waitFor();
+  await shot("06-history");
+  const [history] = await post("ai-history", { id });
+  assert.deepEqual(history.ai.applied.acknowledged, acknowledged);
+  assert.equal((await post("get", { id })).model.active, 0);
+  pass("Edge 双文档联合建模，逐项定位、冲突确认、第二来源撤权、历史回查与草稿隔离", {
+    documents: 2,
+    conflicts: acknowledged.length,
+    fieldMatches: field.matches.length,
+  });
+}
 async function checkScale() {
   const source = await seed(
     "批次验证",
     {
-      concepts: [{ id: "batch", label: "批次", props: [prop("batchcode", "批次编号")] }],
-      relations: [],
-      measures: [{ id: "n", label: "批次总数", field: "batchcode", concept: "batch", fn: "count" }],
+      concepts: [
+        {
+          id: "batch",
+          label: "批次",
+          props: [
+            prop("batchcode", "批次编号"),
+            { id: "qty", label: "数量", kind: "number", required: false, key: false },
+          ],
+        },
+      ],
+      relations: [
+        {
+          id: "prior",
+          from: "batch",
+          to: "batch",
+          label: "前序",
+          inverse: "后续",
+          min: 0,
+          many: false,
+        },
+      ],
+      measures: [
+        { id: "n", label: "批次总数", field: "batchcode", concept: "batch", fn: "count" },
+        { id: "total", label: "数量合计", field: "qty", concept: "batch", fn: "sum" },
+        { id: "average", label: "平均数量", field: "qty", concept: "batch", fn: "avg" },
+      ],
     },
     [["batch", { batchcode: "B0" }]],
   );
@@ -489,9 +698,9 @@ async function checkScale() {
     // application read path and intentionally do not simulate 5000 human approvals.
     await db.begin(async (t) => {
       const [sample] =
-        await t`select r.space_id,r.created_by,c.operation_id,c.author,c.node_id from busabase_records r inner join busabase_commits c on c.id=r.head_commit_id where r.base_id=${base}`;
+        await t`select r.id,r.space_id,r.created_by,c.operation_id,c.author,c.node_id from busabase_records r inner join busabase_commits c on c.id=r.head_commit_id where r.base_id=${base}`;
       await t`insert into busabase_commits(id,space_id,base_id,target_type,node_id,operation_id,payload,operation,message,author)
-        select ${`${prefix}c`}::text||i,${sample.space_id},${base},'base',${sample.node_id},${sample.operation_id},jsonb_build_object('batchcode','B'||i),'record_create','M9 fixture',${sample.author} from generate_series(1,5000) as i`;
+        select ${`${prefix}c`}::text||i,${sample.space_id},${base},'base',${sample.node_id},${sample.operation_id},jsonb_build_object('batchcode','B'||i,'qty',i,'prior',case when i=1 then ${sample.id}::text when i=2 then ${prefix + "r1"}::text else null end),'record_create','M9 fixture',${sample.author} from generate_series(1,5000) as i`;
       await t`insert into busabase_records(id,space_id,base_id,head_commit_id,status,created_by)
         select ${`${prefix}r`}::text||i,${sample.space_id},${base},${`${prefix}c`}::text||i,'active',${sample.created_by} from generate_series(1,5000) as i`;
     });
@@ -505,7 +714,7 @@ async function checkScale() {
   );
   const a = await post("base-page", { id: targetId, bases }),
     b = await post("base-page", { id: targetId, bases, after: a.next });
-  assert.equal(new Set([...a.rows, ...b.rows].flatMap((r) => r.values)).size, 40);
+  assert.equal(new Set([...a.rows, ...b.rows].map((r) => r.id)).size, 40);
   const start = Date.now();
   const report = await post("catalog-scan", input);
   assert.equal(report.report.profiles[0].fields[0].distinct, 5001);
@@ -518,4 +727,58 @@ async function checkScale() {
     elapsedMs: Date.now() - start,
     count: result.value,
   });
+  const compact = await post("get", { id, compact: true });
+  assert.deepEqual(compact.live.rows, []);
+  assert.equal(compact.live.counts.batch, 5001);
+  const query = (params = {}) =>
+    post("instance-page", { id, version: 1, concept: "batch", ...params });
+  const first = await query(),
+    second = await query({ offset: 50 });
+  assert.equal(first.rows.length, 50);
+  assert.equal(new Set([...first.rows, ...second.rows].map((r) => r.id)).size, 100);
+  assert.equal(first.metrics.n, 5001);
+  assert.equal(first.metrics.total, 12502500);
+  assert.equal(first.metrics.average, 2500.5);
+  assert.equal((await query({ offset: 5000 })).rows.length, 1);
+  const match = await query({ search: "b5000" });
+  assert.equal(match.total, 1);
+  assert.equal(match.metrics.total, 5000);
+  assert.equal((await query({ search: "%_" })).total, 0);
+  const root = source.state.live.rows[0].id;
+  const graph = await query({ row: root, depth: 2 });
+  assert.deepEqual(
+    graph.steps.map((s) => s.id),
+    [prefix + "r1", prefix + "r2"],
+  );
+  assert.equal((await query({ row: prefix + "r2", depth: 2 })).steps[1].id, root);
+  await post("instance-page", { id, concept: "batch", version: 2 }, true);
+  await post("instance-page", { id, concept: "no_access", version: 1 }, true);
+  pass("实例 API 首屏无全量记录，跨页去重、双向两跳、版本拦截与全量筛选统计", {
+    firstPage: first.rows.length,
+    count: first.metrics.n,
+    sum: first.metrics.total,
+    avg: first.metrics.average,
+  });
+  browser = await chromium.launch({ channel: "msedge", headless: true });
+  page = await browser.newPage({ viewport: { width: 1440, height: 920 } });
+  page.setDefaultTimeout(15000);
+  await page.goto(url + "/ontology?node=" + id);
+  await button("实例探索").click();
+  await page.getByText("B0", { exact: true }).waitFor();
+  await button("下一页").click();
+  await page.getByText("2 / 101", { exact: false }).waitFor();
+  await page.getByPlaceholder("搜索当前表").fill("B5000");
+  await page.getByText("B5000", { exact: true }).waitFor();
+  assert.equal(await page.locator("tbody tr").count(), 1);
+  await shot("07-paging");
+  await page.getByPlaceholder("搜索当前表").fill("B0");
+  await page.getByText("B0", { exact: true }).click();
+  await page.getByText(/后续 → 批次 · B1/).waitFor();
+  await page.getByPlaceholder("搜索前序").fill("B5000");
+  await page
+    .getByRole("option", { name: "批次 B5000", exact: true })
+    .waitFor({ state: "attached" });
+  await browser.close();
+  browser = undefined;
+  pass("Edge 大表翻页、跨页搜索、反向路径及关系目标检索");
 }

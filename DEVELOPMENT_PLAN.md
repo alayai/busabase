@@ -1,5 +1,11 @@
 # New Ontology 业务本体平台开发计划
 
+2026-12-16 · [正式启动 M11～M13](docs/ontology/M1113_PLAN.md)。M11 负责 WeKnora 文档和 Auto-Ontology 目录协同建模，M12 负责受控 Text to QL 与多源查询，M13 负责一站式建模、审阅、发布与问答。具体工作见[任务清单](docs/ontology/BACKLOG.md#M11)，按[验收场景](docs/ontology/ACCEPTANCE.md#M11)逐批交付。
+
+2026-12-15 · [M9-09～16、M10-09～16 开发交付与验收](docs/ontology/M910_FINAL.md)。本机已实现增量校验、受限分页、数据库聚合、建模任务、语义复核与质量评测。生产负载、企业样本授权和 T18 业务签收独立记录。下文为各批次历史结果。
+
+2026-12-15 · [M9、M10 第二批开发和验收](docs/ontology/M910_SECOND.md)。已交付多文档建模、字段原文定位、冲突复核、独立文档抽取进程和实例分页。五表十万实例与三十万关系的合成样本通过实际应用的校验、发布、查询和 Edge 浏览。增量校验、受限视图分页、并发容量与企业授权按[后续任务](docs/ontology/M910_SECOND.md#后续任务)继续跟踪。
+
 2026-12-15 · [M9 与 M10 启动及首批验收](docs/ontology/M910_ACCEPTANCE.md)。已跑通真实 Git 记录、RustFS 文档、Ollama 建模、审阅、发布及带证据查询。另已验证 WeKnora 试用库和 Auto-Ontology 只读目录。后续容量与企业授权事项见[分阶段清单](docs/ontology/M910_ACCEPTANCE.md#后续开发与签收)。
 
 2026-12-15 · [M7～M8 候选版](docs/ontology/M78_ACCEPTANCE.md) 已完成本机身份与空间隔离、应用发布及隔离恢复演练。生产环境、外部授权和人工验收按原矩阵保留。

@@ -1,0 +1,9 @@
+
+ RUN  v4.1.11 new-ontology/packages/busabase-core
+
+
+ Test Files  5 passed (5)
+      Tests  33 passed (33)
+   Start at  21:43:45
+   Duration  2.27s (transform 1.72s, setup 2.12s, import 1.52s, tests 87ms, environment 0ms)
+

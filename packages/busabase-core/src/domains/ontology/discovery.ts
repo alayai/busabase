@@ -47,14 +47,33 @@ export type ModelEvidence = {
   end: number;
   truncated: boolean;
 };
+export type EvidenceMatch = {
+  semantic?: boolean;
+  index: number;
+  start: number;
+  end: number;
+  polarity: "positive" | "negative" | "uncertain";
+};
+export type SuggestionBasis = {
+  id: string;
+  label: string;
+  column?: string;
+  matches: EvidenceMatch[];
+  conflict?: string;
+};
 export type Generation = {
+  analysis?:{input:string;output:string;matches:number;notes:string[]};
+  feedback?:{label:string;field:string;proposed:string;current:string}[];
+  offered?:number;
   provider: "Ollama";
   model: string;
   inputHash: string;
   outputHash: string;
-  catalog?: { source: string; digest: string };
+  catalog?: { source: string; digest: string; kind?:"auto"|"base"|"postgres" };
   evidence?: ModelEvidence;
-  applied?: { actor: string; paths: string[]; revision: number };
+  documents?: ModelEvidence[];
+  basis?: SuggestionBasis[];
+  applied?: { actor: string; paths: string[]; revision: number; acknowledged?: string[];reason?:string };
 };
 export type Proposal = {
   ai?: Generation;

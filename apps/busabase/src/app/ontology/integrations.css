@@ -1,6 +1,78 @@
 .on-integrations {
   overflow-wrap: anywhere;
 }
+.wk-engine,
+.on-app .wk-browser {
+  background: var(--tint);
+  margin: 14px 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  min-width: 0;
+  padding: 14px;
+}
+.wk-engine p {
+  margin: 5px 0 0;
+}
+.wk-header,
+.wk-header strong,
+.wk-search,
+.wk-entry,
+.wk-pager,
+.wk-selected {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.wk-header,
+.wk-selected {
+  justify-content: space-between;
+}
+.wk-search {
+  margin: 12px 0;
+}
+.on-app .wk-search input {
+  flex: 1;
+  min-width: 110px;
+}
+.wk-entry,
+.wk-selected {
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+.wk-entry > span,
+.wk-entry > label,
+.wk-selected > span {
+  flex: 1;
+  min-width: 115px;
+}
+.wk-entry[data-open="true"] > span {
+  color: var(--accent);
+  font-weight: 600;
+}
+.wk-pager {
+  justify-content: flex-end;
+  margin: 8px 0;
+}
+.wk-blocks {
+  border: 1px solid var(--line);
+  padding: 12px;
+  border-radius: 6px;
+  background: white;
+  margin: 10px 0;
+}
+.on-app .wk-selected input {
+  width: 100px;
+}
+.wk-browser .on-check {
+  margin: 6px 0;
+}
+.wk-browser button {
+  max-width: 100%;
+}
+.wk-browser small {
+  font-variant-numeric: tabular-nums;
+}
 .on-integrations header {
   margin-bottom: 18px;
 }

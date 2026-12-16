@@ -15,6 +15,7 @@ import {
 } from "../../db/schema";
 import { assertNodePermission, assertNodeVisible } from "../../logic/node-acl";
 import { batchSize, maxRows, sameHeads } from "./batches";
+import {validateIndexed,type Validation} from "./validation-index";
 import {
   canonical,
   checkRows,
@@ -40,11 +41,11 @@ export async function receipt(
   revision: number,
   model: Model,
   kind: string,
-  result: { issues: Issue[]; rows: Row[] },
+  result: Validation,
 ) {
-  const counts: Record<string, number> = {};
-  for (const row of result.rows) counts[row.concept] = (counts[row.concept] ?? 0) + 1;
-  const sourceDigest = createHash("sha256")
+  const counts: Record<string, number> = result.validation?.counts??{};
+  if(!result.validation)for (const row of result.rows) counts[row.concept] = (counts[row.concept] ?? 0) + 1;
+  const sourceDigest = result.validation?.stamp??createHash("sha256")
     .update(canonical(result.rows.map((r) => [r.id, r.head]).sort()))
     .digest("hex");
   const entry = {
@@ -63,8 +64,14 @@ export async function receipt(
 }
 // Keep the entire dependency check inside the publication transaction. The
 // ready state is committed only after RustFS byte-for-byte verification.
-export async function inspectDraft(db: DbInstance, modelId: string, m: Model, lock = false) {
-  const result = await inspect(db, m);
+export async function inspectSummary(db:DbInstance,modelId:string,m:Model,authorize=true,sample=false,mutation?:{id:string;next?:Row}):Promise<Validation>{
+  const {issues,plans}=await bindings(db,m,authorize);
+  const full=(client:DbInstance)=>inspect(client,m,authorize);
+  if(issues.length)return full(db);
+  return validateIndexed(db,modelId,m,plans,sample,full,mutation);
+}
+export async function inspectDraft(db: DbInstance, modelId: string, m: Model, lock = false,mode:"all"|"sample"|"summary"="summary") {
+  const result:Validation = mode==="all"?await inspect(db,m):await inspectSummary(db,modelId,m,true,mode==="sample");
   if (!m.attachments?.length) return result;
   const query = db
     .select({ id: ontAssets.id, name: ontAssets.name, sha: ontAssets.sha, state: ontAssets.state })
@@ -91,13 +98,13 @@ export async function inspectDraft(db: DbInstance, modelId: string, m: Model, lo
   }
   return result;
 }
-export async function inspect(db: DbInstance, m: Model, authorize = true) {
+export async function bindings(db: DbInstance, m: Model, authorize = true) {
   const issues: Issue[] = validate(m),
-    rows: Row[] = [];
+    plans: { c: Model["concepts"][number]; map: Record<string, string> }[] = [];
   const space = getContextSpaceId();
   const types = m.concepts.filter((c) => !c.abstract);
   const ids = types.map((c) => c.base).filter(Boolean);
-  if (!ids.length) return { issues, rows };
+  if (!ids.length) return { issues, plans };
   if (new Set(ids).size !== ids.length)
     issues.push({ at: "", code: "DUPLICATE_BASE", message: "每个对象需绑定不同的主表" });
   const sources = await db
@@ -149,6 +156,15 @@ export async function inspect(db: DbInstance, m: Model, authorize = true) {
       map[item.id] = field.slug;
     }
     if (issues.some((i) => i.code === "BINDING_DRIFT" && i.at === c.id)) continue;
+    plans.push({ c, map });
+  }
+  return { issues, plans };
+}
+export async function inspect(db: DbInstance, m: Model, authorize = true) {
+  const { issues, plans } = await bindings(db, m, authorize);
+  const rows: Row[] = [];
+  const space = getContextSpaceId();
+  for (const { c, map } of plans) {
     let after = "";
     const ordered: { created: string; row: Row }[] = [];
     for (;;) {
@@ -211,7 +227,7 @@ export async function enforceBindings(db: DbInstance, baseId: string | null) {
   const space = getContextSpaceId();
   await bindingLock(db, [baseId]);
   const list = await db
-    .select({ body: ontVersions.body })
+    .select({ body: ontVersions.body,id:ontModels.id })
     .from(ontVersions)
     .innerJoin(
       ontModels,
@@ -222,10 +238,10 @@ export async function enforceBindings(db: DbInstance, baseId: string | null) {
       and(eq(nodes.id, ontModels.id), isNull(nodes.archivedAt), isNull(nodes.deletedAt)),
     )
     .where(eq(ontModels.space, space));
-  for (const { body } of list) {
+  for (const { body,id } of list) {
     const subject = body.concepts.find((c) => c.base === baseId);
     if (!subject?.strict) continue;
-    const { issues } = await inspect(db, body, false);
+    const { issues } = await inspectSummary(db,id,body,false);
     const affected = new Set([
       subject.id,
       ...body.relations

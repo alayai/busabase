@@ -21,7 +21,7 @@ import {
   verifyEvidence,
 } from "./connectors";
 import { assertClaim, type Claim, identify, polarity, triple } from "./knowledge";
-import { fail, inspect } from "./merge";
+import { fail, inspect,inspectSummary } from "./merge";
 import type { Model, Row } from "./model";
 import {
   ontCandidates as candidates,
@@ -37,7 +37,7 @@ import { assertColumns, assertCurrent, restrictRows, sourceAllowed } from "./tea
 export type Candidate = typeof candidates.$inferSelect;
 type Operation = typeof ops.$inferSelect;
 type Commit = typeof commits.$inferSelect;
-export async function activeModel(db: DbInstance, modelId: string, version?: number) {
+export async function activeModel(db: DbInstance, modelId: string, version?: number,summary?:(m:Model)=>boolean) {
   const space = getContextSpaceId();
   const [live] = await db
     .select({ body: ontVersions.body, version: ontVersions.version })
@@ -62,10 +62,11 @@ export async function activeModel(db: DbInstance, modelId: string, version?: num
     .where(and(eq(ontModels.id, modelId), eq(ontModels.space, space)));
   if (!live || (version !== undefined && live.version !== version))
     fail("需要当前发布版本，请重新抽取");
-  const { rows, issues } = await inspect(db, live.body);
+  const result=summary?.(live.body)?await inspectSummary(db,modelId,live.body):await inspect(db,live.body);
+  const {rows,issues}=result;
   if (issues.length) fail("需先修复已发布的数据映射");
   assertColumns(live.body);
-  return { ...live, rows: restrictRows(live.body, rows) };
+  return { ...live, rows: restrictRows(live.body, rows),validation:"validation" in result ? result.validation as import("./validation-index").Validation["validation"]:undefined };
 }
 export async function sourceFor(db: DbInstance, modelId: string, source: string, lock = false) {
   const query = db

@@ -1,0 +1,194 @@
+{
+  "build": "mJEoGa9iki72-b5b_zs15",
+  "started": "2026-12-15T13:43:15.648Z",
+  "model": "qwen2.5:3b",
+  "services": {
+    "postgres": true,
+    "rustfs": true,
+    "ollama": true,
+    "weknora": "trial",
+    "auto": "existing connection, read-only"
+  },
+  "checks": [
+    {
+      "name": "真实 Git 合并记录入库，RustFS 回读，拒绝越权表、缺少确认及错误原文摘要",
+      "origin": "busabase@d5414594eab3d763ab5d4abf4365eed94ecef30c",
+      "records": 10,
+      "first": "4cff3ddc39c76ea263c489af024411653c543df8 Merge pull request #129 from busabase/release/v1.6.0"
+    },
+    {
+      "name": "Edge 真实 Ollama 目录与文档联合建模，预览未写草稿",
+      "elapsedMs": 6525,
+      "model": "qwen2.5:3b",
+      "changes": 6,
+      "metrics": 1,
+      "inputHash": "15c2d519d54cfcebeb438b3cfa5fe9ab677d33fcdc0aba7c4c32dfbb182ca770",
+      "outputHash": "87445648b4f796aa2d7d88e7a1eab66020d5cbc7bc90990e74115bbbce597686"
+    },
+    {
+      "name": "来源停用、重放及未发布查询被拒绝，Edge 核对原文、校验、提交、审阅并发布 v1",
+      "accepted": 6,
+      "rows": 10,
+      "metric": "请求总数"
+    },
+    {
+      "name": "Edge 事实双阶段复核，发布后问答、回查及撤权",
+      "claim": "合并请求 PR129 → 对应 → 代码提交 4cff3ddc",
+      "directLinks": 1,
+      "citations": 1,
+      "trace": "23a4b09c-131c-40d7-8e70-bbde6a967118",
+      "edge": "159.0.4402.55"
+    },
+    {
+      "name": "Edge 双文档联合建模，逐项定位、冲突确认、第二来源撤权、历史回查与草稿隔离",
+      "documents": 2,
+      "conflicts": 1,
+      "fieldMatches": 2
+    },
+    {
+      "name": "关闭 Edge 后独立进程接续过期租约，维护模式、活跃租约和撤权任务未执行，候选无重复",
+      "checkpoint": 1
+    },
+    {
+      "name": "WeKnora 真实分块和本机 AI 从零建模，测试数据正负事实、跨文档拒绝、审批及撤权",
+      "probe": "知识库可读 · 图关闭",
+      "chunkDigest": "d2ed24648e3a669d9c6815ae8ed86c8062060195926ff9c39889ffe71b66e27c",
+      "objects": [
+        "物料",
+        "质量问题"
+      ],
+      "relation": "涉及",
+      "citations": 1
+    },
+    {
+      "name": "5001 行合成数据，真实表分页、来源变更拦截、目录画像、跨批校验及发布版计数",
+      "elapsedMs": 1137,
+      "count": 5001
+    },
+    {
+      "name": "实例 API 首屏无全量记录，跨页去重、双向两跳、版本拦截与全量筛选统计",
+      "firstPage": 50,
+      "count": 5001,
+      "sum": 12502500,
+      "avg": 2500.5
+    },
+    {
+      "name": "Edge 大表翻页、跨页搜索、反向路径及关系目标检索"
+    },
+    {
+      "name": "三表两关系建表和回读，阶段计时",
+      "samples": [
+        {
+          "catalogMs": 9,
+          "tablesMs": 241,
+          "fieldsMs": 247,
+          "readbackMs": 29,
+          "overallMs": 540
+        },
+        {
+          "catalogMs": 7,
+          "tablesMs": 223,
+          "fieldsMs": 252,
+          "readbackMs": 30,
+          "overallMs": 524
+        },
+        {
+          "catalogMs": 9,
+          "tablesMs": 198,
+          "fieldsMs": 294,
+          "readbackMs": 32,
+          "overallMs": 544
+        },
+        {
+          "catalogMs": 13,
+          "tablesMs": 231,
+          "fieldsMs": 256,
+          "readbackMs": 28,
+          "overallMs": 543
+        }
+      ],
+      "p50": 540,
+      "p95": 544
+    },
+    {
+      "name": "PostgreSQL 条件、月份、分组、币种与比率，混币拒算",
+      "minor": 3100,
+      "ratio": 0.6666666666666666,
+      "groups": 2
+    },
+    {
+      "name": "并发同键写入只有一次成功，重复改键拒绝，全量与增量校验一致"
+    },
+    {
+      "name": "后台 AI、加密、取消、重复请求、复合键、方向、别名、人工采纳及修改对比",
+      "namespace": "mb881e1d9",
+      "adopted": 6,
+      "offered": 6,
+      "edits": 1
+    },
+    {
+      "name": "四领域真实模型固定题集逐项计分，未生成项计零",
+      "scenarios": 4,
+      "generated": 4,
+      "objects": 8,
+      "keys": 8,
+      "links": 4,
+      "expectedObjects": 8,
+      "returnedObjects": 8,
+      "fieldPrecision": 1,
+      "fieldRecall": 1,
+      "fields": 9,
+      "expectedFields": 9,
+      "returnedFields": 9,
+      "returnedLinks": 4,
+      "expectedConflicts": 1,
+      "detectedConflicts": 1,
+      "matchedConflicts": 1
+    },
+    {
+      "name": "进行中的推理取消后不保存预览"
+    },
+    {
+      "name": "十万行增量改键和换边、旧计划失效、恢复一致、并发分页",
+      "changed": 1,
+      "examined": 4,
+      "concurrency": 4,
+      "requests": 20,
+      "p50": 306,
+      "p95": 364,
+      "peak": 377
+    },
+    {
+      "name": "真实应用五表十万实例三十万条关系，校验、审批发布、分页、两跳、指标和 Edge 搜索",
+      "synthetic": true,
+      "instances": 100000,
+      "edges": 300000,
+      "namespace": "m04916304",
+      "perTable": 20000,
+      "summaryBytes": 54687,
+      "timingMs": {
+        "load": 4942,
+        "validate": 15579,
+        "recheck": 554,
+        "submit": 130,
+        "publish": 199,
+        "open": 79,
+        "firstPage": 233,
+        "lastPage": 289,
+        "twoHop": 265,
+        "ask": 424,
+        "delta": 860,
+        "edgeSearch": 2468
+      }
+    },
+    {
+      "name": "Auto-Ontology 已登记连接只读扫描，未写日常模型，未发送给 AI",
+      "objects": 2
+    },
+    {
+      "name": "completed"
+    }
+  ],
+  "peakServerRssMiB": 454,
+  "finished": "2026-12-15T13:45:31.399Z"
+}

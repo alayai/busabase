@@ -1,0 +1,1 @@
+{"dualSourceEntry":true,"documents":1,"selectableOnPage":1,"modelCalls":0,"writeActions":0,"actions":["list","get","sources","ai-jobs","wk-documents"]}

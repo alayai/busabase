@@ -252,13 +252,20 @@ try {
   const left = await prepare(a, b, 101),
     right = await prepare(d, e, 202);
   const model = { id: left.id };
+  const instance={...model,version:1,concept:"equipment"};
+  for (const action of ["wk-documents","wk-chunks","wk-preview","ai-recheck","wk-sync-start","wk-sync-step","wk-sync-cancel","wk-sync-status","wk-sync-retry"])
+    await c.call(action, model, 403);
+  const firstPage=await c.call("instance-page",instance);
+  assert.equal(firstPage.total,1);
+  assert.equal(firstPage.metrics.total,101);
+  await d.call("instance-page",instance,404);
   assert.equal((await a.call("list")).models.length, 1);
   assert.equal((await c.call("query-ask", { ...model, question: "总价" })).value, 101);
   assert.equal((await d.call("query-ask", { id: right.id, question: "总价" })).value, 202);
   await d.call("get", model, 404);
   await c.call("save", model, 403);
   await c.call("export-model", model, 403);
-  for (const action of ["base-page","ai-context","ai-preview","ai-history"])
+  for (const action of ["base-page","ai-context","ai-preview","ai-history","ai-queue","ai-step","ai-jobs","ai-result","ai-retry","ai-cancel"])
     await c.call(action, model, 403);
   await b.call("ai-preview", model, 403);
   assert.deepEqual(await b.call("ai-history",model),[]);
@@ -284,6 +291,19 @@ try {
     name: "测试文档",
     config: { kind: "doc", doc },
   });
+  const queuedForWorker = await operator.call("extract-run", {
+    ...model,source,version:1,template:{predicates:["linked"]},key:randomUUID()
+  });
+  const workerOnce=(space)=>execFileSync(process.execPath,[
+    "--conditions=react-server","--import","tsx","scripts/ontology-worker.mts","--once","--space="+space,"--model="+left.id
+  ],{encoding:"utf8",windowsHide:true,timeout:90000,env:{
+    ...process.env,PG_DATABASE_URL:pg.href,STORAGE_URL:bucket.href,
+    ONTOLOGY_LOCAL:"0",ONTOLOGY_TEAM:"1",ONTOLOGY_CONNECTIONS:"[]"
+  }}).trim();
+  assert.equal(workerOnce(east),"extraction idle");
+  assert.equal(workerOnce(west),"extraction done");
+  assert.equal((await db`select checkpoint from ont_jobs where id=${queuedForWorker.id}`)[0].checkpoint,1);
+  pass("M9 team worker does not borrow cross-space identity, authorized owner advances the checkpoint");
   const job = await operator.call("extract-run", {
     ...model,
     source,
@@ -303,8 +323,12 @@ try {
   const [cancelled] = await db`select state,checkpoint from ont_jobs where id=${job.id}`;
   assert.equal(cancelled.state, "cancelled");
   assert.equal(cancelled.checkpoint, 0);
+  assert.equal(workerOnce(west),"extraction idle");
   const limited = await login(reviewer, west);
-  for (const action of ["base-page","ai-context","ai-preview","ai-history"])
+  for (const action of ["wk-documents","wk-chunks","wk-preview","ai-recheck","wk-sync-start","wk-sync-step","wk-sync-cancel","wk-sync-status","wk-sync-retry"])
+    await limited.call(action, model, 403);
+  pass("M11 document, chunk, preview and adoption recheck denied for reader and source-restricted modeler");
+  for (const action of ["base-page","ai-context","ai-preview","ai-history","ai-queue","ai-step","ai-jobs","ai-result","ai-retry","ai-cancel"])
     await limited.call(action, model, 403);
   pass("M9/M10 reader and source-restricted roles denied; reviewer can inspect history but cannot generate");
   await limited.call("download", { ...model, asset: asset.id }, 403);
@@ -327,6 +351,10 @@ try {
   await a.call("team-grant", { ...r, denied: [left.row] });
   await c.call("get", model, 401);
   const renewed = await login(reader, west);
+  const maskedPage=await renewed.call("instance-page",instance);
+  assert.equal(maskedPage.total,0);
+  assert.equal(maskedPage.metrics.total,null);
+  assert.deepEqual((await renewed.call("instance-page",{...instance,refs:[left.row]})).rows,[]);
   assert.equal((await renewed.call("get", model)).live.rows.length, 0);
   await renewed.call(
     "query-execute",
@@ -335,6 +363,12 @@ try {
   );
   await a.call("team-grant", { ...r, revision: r.revision + 1, denied: ["price"] });
   const restricted = await login(reader, west);
+  const masked=await restricted.call("instance-page",{...instance,refs:[left.row]});
+  assert.equal(masked.rows.length,1);
+  assert.ok(!JSON.stringify(masked).includes("price"));
+  assert.equal((await restricted.call("instance-page",{...instance,search:"101"})).total,0);
+  assert.equal((await restricted.call("instance-page",instance)).metrics.total,undefined);
+  pass("M9 paged rows and aggregates honor tenant, denied row and denied column grants");
   assert.ok(!JSON.stringify((await restricted.call("get", model)).live).includes("price"));
   await restricted.call("query-ask", { ...model, question: "总价" }, 403);
   await a.call("team-grant", { ...r, revision: r.revision + 2, roles: [] });

@@ -93,6 +93,7 @@ const fake = createServer(async (req, res) => {
   }
   if (mode === "denied") return send(403, {});
   if (path === "/api/v1/knowledge-bases/test") return ok(kb);
+  if (path === "/api/v1/knowledge/d1") return ok({id:"d1",tenant_id:17,knowledge_base_id:"test",parse_status:"completed",enable_status:"enabled"});
   if (path.endsWith("/graph-search")) {
     if (mode === "refused") return send(403, {});
     if (mode === "disabled") return send(409, {});

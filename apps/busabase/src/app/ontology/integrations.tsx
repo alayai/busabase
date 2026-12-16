@@ -6,7 +6,9 @@ import { Download, FileSearch, Plus, RefreshCw, SearchCheck, Send } from "lucide
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { type Info, request } from "./client";
-import { AiOptions, BaseSample, Provenance } from "./ai";
+import { AiOptions, BaseSample, BasisDetails, Provenance } from "./ai";
+import {WeKnoraBrowser} from "./weknora-browser";
+import {lookup} from "./instance-picker";
 import "./integrations.css";
 
 type Job = {
@@ -85,6 +87,7 @@ const errors: Record<string, string> = {
   AI_INVALID:"建议结构无效，请明确对象名、业务键和关联方向后重试",
   AI_SCOPE:"建议引用了未提供的对象或属性，请按目录原名描述需求",
   DOCUMENT_REQUIRED:"找不到可读片段，请核对文档、分块和起始位置",
+  DOCUMENT_INACTIVE:"文档未解析完成、已停用或被删除，请刷新目录",
   SCOPE_DENIED: "授权范围不足或来源已撤权",
   SOURCE_DISABLED: "来源已停用",
   SOURCE_CHANGED: "扫描期间表内数据已变化，请重新扫描",
@@ -370,6 +373,7 @@ function SourcePanel({ data, info, discovery, perform, refresh, notice, busy }: 
   );
 }
 function Knowledge({ info, data, refresh, perform, busy, notice }: Shared) {
+  const [lookups,setLookups]=useState<Info["live"]["rows"]>([]);
   const { id, active } = info.model,
     live = info.history.find((x) => x.version === active)?.body;
   const [results, show] = useState<Results>(),
@@ -384,8 +388,9 @@ function Knowledge({ info, data, refresh, perform, busy, notice }: Shared) {
     [selected, mark] = useState<string[]>([]),
     [decisions, choose] = useState<Record<string, Partial<Claim>>>({}),
     [error, warn] = useState("");
-  const options = data.connections.filter((c) => c.ready && ["doc", "weknora"].includes(c.kind));
-  const current = options.find((x) => x.id === source) ?? options[0];
+  const options = data.connections.filter((c) => c.ready && !c.disabled && ["doc", "weknora"].includes(c.kind));
+  const [browsing,browse]=useState(false);
+  const current = source ? options.find((x) => x.id === source) : options[0];
   const generation = useRef(0);
   const load = useCallback(async () => {
     const serial = ++generation.current;
@@ -395,15 +400,21 @@ function Knowledge({ info, data, refresh, perform, busy, notice }: Shared) {
     if (!active) return;
     try {
       const next = await request<Results>("candidates", { id });
+      if(info.live.counts){
+        const rows=await lookup(info,[...next.items,...next.facts].flatMap(({claim:c})=>[c.subject,c.object,...c.left,...c.right]));
+        if(generation.current===serial)setLookups(rows);
+      }
       if (generation.current === serial) show(next);
     } catch (e) {
       if (generation.current === serial) warn(explain(e));
     }
-  }, [id, active]);
+  }, [id, active,info]);
   // Fresh permission and hash checks after each source change and when returning to the page.
   useEffect(() => {
-    const allowed = new Set(data.connections.filter((c) => c.ready).map((c) => c.id));
-    pick((old) => (allowed.has(old) ? old : ""));
+    const allowed = new Set(data.connections.filter((c) => c.ready&&!c.disabled).map((c) => c.id));
+    if(source&&!allowed.has(source)){
+      pick("");docsSet("");search("");browse(false);
+    }
     mark([]);
     choose({});
     void load();
@@ -415,7 +426,7 @@ function Knowledge({ info, data, refresh, perform, busy, notice }: Shared) {
       generation.current++;
       window.removeEventListener("focus", focus);
     };
-  }, [load, data]);
+  }, [load, data,source]);
   const queued = data.jobs.find((j) => ["queued", "running"].includes(j.state));
   useEffect(() => {
     if (!queued) return;
@@ -461,7 +472,7 @@ function Knowledge({ info, data, refresh, perform, busy, notice }: Shared) {
       await refresh();
     });
   function entity(key: string) {
-    const row = info.live.rows.find((x) => x.id === key),
+    const row = (info.live.counts?lookups:info.live.rows).find((x) => x.id === key),
       c = live?.concepts.find((x) => x.id === row?.concept);
     return row && c && live
       ? c.label +
@@ -528,6 +539,9 @@ function Knowledge({ info, data, refresh, perform, busy, notice }: Shared) {
             value={current?.id ?? ""}
             onChange={(e) => {
               pick(e.target.value);
+              docsSet("");
+              search("");
+              browse(false);
               preview(undefined);
             }}
           >
@@ -543,13 +557,16 @@ function Knowledge({ info, data, refresh, perform, busy, notice }: Shared) {
         </label>
         {current?.kind === "weknora" && (
           <>
+            <button className="outline" type="button" onClick={()=>browse(!browsing)}>{browsing?"收起文档目录":"浏览知识库文档"}</button>
+            {browsing&&<WeKnoraBrowser key={current.id} id={id} source={current.id} explain={explain}
+                mode={{kind:"facts",selected:split(docs),select:ids=>{pick(current.id);docsSet(ids.join(","));preview(undefined)}}}/>}
             <label>
               图谱检索词
               <input value={query} onChange={(e) => search(e.target.value)} />
             </label>
             <label>
               指定文档 ID（逗号分隔，优先于检索）
-              <input value={docs} onChange={(e) => docsSet(e.target.value)} />
+              <input value={docs} onChange={(e) => {pick(current.id);docsSet(e.target.value);preview(undefined)}} />
             </label>
           </>
         )}
@@ -913,8 +930,58 @@ function describeValue(v: unknown, model: Proposal["model"]) {
     return (node.abstract ? "抽象类型" : "对象") + (node.base ? " · 已绑定" : " · 待绑定");
   return "字段映射 " + Object.keys(node).length + " 项";
 }
-function Discovery({ info, dirty, perform, reload, busy, data }: Shared) {
+type ModelTask={id:string;state:string;revision:number;stage:number;attempt:number;createdAt:string;error?:string};
+function ModelTasks({id,revision,refresh,open,perform}:{id:string;revision:number;refresh:number;open:(r:Run)=>void;perform:Shared["perform"]}){
+  const [jobs,set]=useState<ModelTask[]>([]);
+  const [reload,bump]=useState(0);
+  useEffect(()=>{
+    let disposed=false;
+    let timer:ReturnType<typeof setTimeout>;
+    let advancing=false;
+    async function poll(){
+      try{
+        const tasks=await request<ModelTask[]>("ai-jobs",{id});
+        if(disposed)return;
+        set(tasks);
+        const pending=tasks.find(t=>["running","queued"].includes(t.state));
+        if(!pending)return;
+        if(!advancing&&pending.state==="queued"){
+          advancing=true;
+          void request("ai-step",{id,job:pending.id}).catch(()=>{}).finally(()=>{advancing=false});
+        }
+        timer=setTimeout(poll,1200);
+      }catch{if(!disposed)set([])}
+    }
+    void poll();
+    return ()=>{disposed=true;clearTimeout(timer)};
+  },[id,refresh,reload]);
+  if(!jobs.length)return null;
+  return <div className="on-card"><h3>后台建模任务</h3>
+    {jobs.map(t=>{
+      const active=["running","queued"].includes(t.state);
+      const act=(action:string)=>perform(async()=>{
+        const result=await request<Run>(action,{id,job:t.id});
+        if(action==="ai-result")open(result);
+        bump(i=>i+1);
+      });
+      return <div className="on-line" key={t.id}>
+        <small>{new Date(t.createdAt).toLocaleString()} · 修订 {t.revision}</small>
+        <span>{t.state==="running"?(t.stage===2?"语义复核中":"生成模型中"):title(t.state)}</span>
+        {active&&<button type="button" onClick={()=>act("ai-cancel")}>取消建模</button>}
+        {t.error&&<small>{explain(t.error)}</small>}
+        {t.state==="failed"&&t.revision===revision&&<button type="button" onClick={()=>act("ai-retry")}>重试建模</button>}
+        {t.state==="done"&&t.revision===revision&&<button type="button" onClick={()=>act("ai-result")}>查看建模结果</button>}
+        {t.revision!==revision&&<small>草稿修订已变化</small>}
+      </div>;
+    })}
+  </div>
+}
+function Discovery({ info, dirty, perform, reload, busy, data,notice }: Shared) {
+  const [reason,setReason]=useState("");
+  const [tasks,updateTasks]=useState(0);
+  const [reviewed,review]=useState<string[]>([]);
   const [ai, enableAi] = useState(false);
+  const [paired, pair]=useState("");
   const { id, revision, pending } = info.model;
   const [bases, setBases] = useState<string[]>([]),
     [source, choose] = useState("base"),
@@ -925,14 +992,25 @@ function Discovery({ info, dirty, perform, reload, busy, data }: Shared) {
     [locks, lock] = useState<string[]>([]),
     [ignored, ignore] = useState<string[]>([]);
   const remote = data.connections.filter((x) => x.ready && !x.disabled && ["postgres", "auto"].includes(x.kind));
+  const catalogs=remote.filter(c=>c.kind==="auto");
+  const libraries=data.connections.filter(c=>c.kind==="weknora"&&c.ready&&!c.disabled);
   const ready =
     source === "none" ? ai : source === "base"
       ? !!bases.length
       : source === "file"
         ? !!file
         : remote.some((x) => x.id === source);
-  const scan = (input?:object) =>
+  const open=(r:Run)=>{
+    set(r);select([]);review([]);lock(r.locks);ignore(r.ignored);setReason("");
+  };
+  const scan = (input?:object,queued=false) =>
     perform(async () => {
+      if(ai&&queued){
+        await request("ai-queue",{id,revision,key:crypto.randomUUID(),...input,...(source==="base"?{bases}:source==="none"?{}:{source})});
+        updateTasks(n=>n+1);
+        notice("已提交后台任务。生成完成后请查看结果并选择采纳项。");
+        return;
+      }
       if (source === "file" && file && file.size > 1000000) throw Error("TOO_LARGE");
       const r =
         source === "file"
@@ -943,14 +1021,13 @@ function Discovery({ info, dirty, perform, reload, busy, data }: Shared) {
               ...input,
               ...(source === "base" ? { bases } : source==="none"?{}:{ source }),
             });
-      set(r);
-      select([]);
-      lock(r.locks);
-      ignore(r.ignored);
+      open(r);
     });
+  const basis=new Map(preview?.report.ai?.basis?.map(b=>[b.id,b]));
+  const required=[...new Set(preview?.changes.filter(d=>selected.includes(d.path)&&basis.get(d.id)?.conflict).map(d=>d.id))];
   const apply = () =>
     perform(async () => {
-      await request("import-apply", { id, revision, run: preview?.run, selected, locks, ignored });
+      await request("import-apply", { id, revision, run: preview?.run, selected, locks, ignored,reason,acknowledged:required.filter(x=>reviewed.includes(x)) });
       set(undefined);
       await reload("已采纳 " + selected.length + " 项至草稿。请检查数据映射与待绑定项，再提交审阅。");
     });
@@ -962,14 +1039,23 @@ function Discovery({ info, dirty, perform, reload, busy, data }: Shared) {
     d.incoming !== undefined;
   return (
     <>
+      {!preview&&!dirty&&!pending&&<ModelTasks id={id} revision={revision} refresh={tasks} open={open} perform={perform}/>}
       {dirty || pending ? (
         <div className="on-card">请先保存草稿或结束审阅，再预览建议。</div>
       ) : (
         !preview && (
           <fieldset disabled={busy} className="on-card">
             <h3>选择建模依据</h3>
+            {!ai&&catalogs.length===1&&libraries.length===1&&data.aiModel&&
+              <div className="wk-engine">
+                <strong>协同建模</strong>
+                <p>结构目录 · {catalogs[0].name}　文档来源 · {libraries[0].name}</p>
+                <button type="button" className="primary" onClick={()=>{
+                  enableAi(true);choose(catalogs[0].id);pair(libraries[0].id);setBases([]);
+                }}>选用目录并浏览 WeKnora</button>
+              </div>}
             <label className="on-check">
-              <input type="checkbox" checked={ai} onChange={e=>{enableAi(e.target.checked);choose(e.target.checked?"none":"base");setBases([])}}/>
+              <input type="checkbox" checked={ai} onChange={e=>{pair("");enableAi(e.target.checked);choose(e.target.checked?"none":"base");setBases([])}}/>
               AI 自动建模
             </label>
             <p>预览只比较来源与当前草稿。可以逐字段选择，缺失项保留本地定义。</p>
@@ -1021,6 +1107,8 @@ function Discovery({ info, dirty, perform, reload, busy, data }: Shared) {
               </>
             )}
             {ai ? <AiOptions scope={JSON.stringify([id,source,bases,data.aiModel])} id={id} model={data.aiModel} connections={data.connections}
+              initialSource={paired}
+              explain={explain} catalogKind={source==="base"?"base":remote.find(c=>c.id===source)?.kind}
               perform={perform} ready={ready} generate={scan}/> : <button className="primary" type="button" disabled={!ready} onClick={()=>scan()}>
               <SearchCheck size={15} />
               {source === "file" ? "预览文件" : "扫描并比较"}
@@ -1154,6 +1242,10 @@ function Discovery({ info, dirty, perform, reload, busy, data }: Shared) {
                               <strong>{d.label}</strong> · {fields[d.field] ?? d.field}
                               <br />
                               <small>{title(d.state)}</small>
+                              {report.ai && basis.has(d.id) && <>
+                                {basis.get(d.id)?.conflict && <p className="oi-alert">{basis.get(d.id)?.conflict}</p>}
+                                <BasisDetails id={id} ai={report.ai} basis={basis.get(d.id)!}/>
+                              </>}
                             </td>
                             {[d.before, d.now, d.incoming].map((v, i) => {
                               const value = describeValue(
@@ -1202,10 +1294,15 @@ function Discovery({ info, dirty, perform, reload, busy, data }: Shared) {
                       </tbody>
                     </table>
                   </div>
+                  {report.ai&&<label>采纳说明（可选）<input value={reason} maxLength={500} onChange={e=>setReason(e.target.value)}/></label>}
+                  {required.map(k=><label className="on-check" key={k}>
+                    <input type="checkbox" checked={reviewed.includes(k)} onChange={()=>review(toggle(reviewed,k))}/>
+                    已复核文档冲突，保留建议 · {basis.get(k)?.label}
+                  </label>)}
                   <button
                     type="button"
                     disabled={
-                      dirty ||
+                      dirty || required.some(k=>!reviewed.includes(k)) ||
                       !!pending ||
                       (!selected.length &&
                         JSON.stringify(locks) === JSON.stringify(preview.locks) &&

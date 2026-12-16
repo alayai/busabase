@@ -1,0 +1,1 @@
+PASS Edge cancelled request stays cancelled. Immediate resubmit during Ollama cold load returned AI_UNAVAILABLE. Explicit retry of that second job finished at attempt 2, result visible, draft unchanged.

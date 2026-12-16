@@ -1,9 +1,16 @@
 "use client";
-import type { Generation, ModelEvidence } from "busabase-core/ontology/discovery";
+import type {
+  Generation,
+  ModelEvidence,
+  EvidenceMatch,
+  SuggestionBasis,
+} from "busabase-core/ontology/discovery";
 import { useState } from "react";
 import { request } from "./client";
+import {KnowledgeSync} from "./wk-sync";
+import { WeKnoraBrowser, type VerifiedWindow } from "./weknora-browser";
 
-type WindowResult = { text: string; evidence: ModelEvidence; fingerprint: string };
+type WindowResult = VerifiedWindow;
 type Connections = { id: string; name: string; kind: string; ready: boolean; disabled: boolean }[];
 
 type Page = {
@@ -96,32 +103,59 @@ export function AiOptions({
   generate,
   ready,
   scope,
+  explain,
+  catalogKind,
+  initialSource,
 }: {
   id: string;
   model: string | null;
   connections: Connections;
   ready: boolean;
   scope: string;
+  explain: (e: unknown) => string;
+  catalogKind?: string;
+  initialSource?: string;
   perform: (work: () => Promise<void>) => Promise<void>;
-  generate: (params: object) => Promise<void>;
+  generate: (params: object, queued?: boolean) => Promise<void>;
 }) {
   const [goal, setGoal] = useState("");
-  const [source, setSource] = useState("");
+  const [advanced, deep] = useState(false);
+  const [queued, queue] = useState(false);
+  const [source, setSource] = useState(initialSource ?? "");
   const [doc, setDoc] = useState("");
   const [chunk, setChunk] = useState("");
   const [start, setStart] = useState(0);
-  const [context, setContext] = useState<WindowResult>();
+  const [manual, setManual] = useState(false);
+  const [windows, setWindows] = useState<WindowResult[]>([]);
   const [approved, approve] = useState("");
   const [pending, wait] = useState(false);
-  const confirmed = approved === scope;
-  const confirm = (yes: boolean) => approve(yes ? scope : "");
+  const consentScope = JSON.stringify([
+    scope,
+    goal,
+    advanced,
+    queued,
+    windows.map((w) => w.fingerprint),
+  ]);
+  const confirmed = approved === consentScope;
+  const confirm = (yes: boolean) => approve(yes ? consentScope : "");
   const docs = connections.filter(
     (c) => c.ready && !c.disabled && ["doc", "weknora"].includes(c.kind),
   );
   const remote = docs.some((c) => c.id === source && c.kind === "weknora");
   function reset() {
-    setContext(undefined);
     confirm(false);
+  }
+  function accept(values: WindowResult[]) {
+    const next = [...windows, ...values];
+    if (new Set(next.map((w) => w.fingerprint)).size !== next.length) throw Error("已添加同一片段");
+    if (next.length > 4) throw Error("最多选择 4 个片段");
+    reset();
+    setWindows(next);
+    setSource("");
+    setDoc("");
+    setChunk("");
+    setStart(0);
+    setManual(false);
   }
   if (!model)
     return (
@@ -131,6 +165,16 @@ export function AiOptions({
     );
   return (
     <>
+      <div className="wk-engine">
+        <strong>推理引擎 · 本机 Ollama / {model}</strong>
+        <p>
+          {catalogKind === "auto"
+            ? "Auto-Ontology 只读提供目录。New Ontology 将目录和已核对的原文交给本机模型，不向远端导入或重置模型。"
+            : catalogKind
+              ? "使用所选目录和核对后的片段生成建议。"
+              : "可单独描述业务，也可选取文档共同建模。"}
+        </p>
+      </div>
       <label>
         业务建模需求
         <textarea
@@ -147,16 +191,20 @@ export function AiOptions({
       <label>
         建模文档
         <select
+          disabled={windows.length === 4}
           value={source}
           onChange={(e) => {
             reset();
             setSource(e.target.value);
+            setManual(false);
             setDoc("");
             setChunk("");
             setStart(0);
           }}
         >
-          <option value="">不附带原文</option>
+          <option value="">
+            {windows.length ? "继续添加文档（最多 4 个片段）" : "不附带原文"}
+          </option>
           {docs.map((x) => (
             <option key={x.id} value={x.id}>
               {x.kind === "doc" ? "工作区文档" : "WeKnora"} · {x.name}
@@ -168,6 +216,38 @@ export function AiOptions({
       {source && (
         <>
           {remote && (
+            <>
+              <label className="on-check">
+                <input
+                  type="checkbox"
+                  checked={manual}
+                  onChange={(e) => {
+                    setManual(e.target.checked);
+                    setDoc("");
+                    setChunk("");
+                    setStart(0);
+                    reset();
+                  }}
+                />
+                手动输入文档和分块 ID
+              </label>
+              {!manual && (
+                <KnowledgeSync key={"sync-"+source} id={id} source={source} remaining={4-windows.length}
+                  accept={accept} perform={perform} explain={explain}/>
+              )}
+              {!manual && (
+                <WeKnoraBrowser
+                  key={source}
+                  id={id}
+                  source={source}
+                  explain={explain}
+                  perform={perform}
+                  mode={{ kind: "model", remaining: 4 - windows.length, accept }}
+                />
+              )}
+            </>
+          )}
+          {remote && manual && (
             <div className="on-line">
               <label>
                 WeKnora 文档 ID
@@ -191,28 +271,28 @@ export function AiOptions({
               </label>
             </div>
           )}
-          <div className="on-line">
-            <label>
-              原文起始位置
-              <input
-                type="number"
-                min={0}
-                max={179999}
-                value={start}
-                onChange={(e) => {
-                  reset();
-                  setStart(Number(e.target.value));
-                }}
-              />
-            </label>
-            <button
-              type="button"
-              disabled={remote && !doc.trim()}
-              onClick={() =>
-                perform(async () => {
-                  reset();
-                  setContext(
-                    await request<WindowResult>("ai-context", {
+          {(!remote || manual) && (
+            <div className="on-line">
+              <label>
+                原文起始位置
+                <input
+                  type="number"
+                  min={0}
+                  max={179999}
+                  value={start}
+                  onChange={(e) => {
+                    reset();
+                    setStart(Number(e.target.value));
+                  }}
+                />
+              </label>
+              <button
+                type="button"
+                disabled={remote && !doc.trim()}
+                onClick={() =>
+                  perform(async () => {
+                    reset();
+                    const result = await request<WindowResult>("ai-context", {
                       id,
                       evidence: {
                         source,
@@ -220,104 +300,325 @@ export function AiOptions({
                         chunk: chunk.trim() || undefined,
                         start,
                       },
-                    }),
-                  );
-                })
-              }
-            >
-              核对原文
-            </button>
-          </div>
-          {context && (
-            <div className="on-card">
-              <small>
-                位置 {start}–{context.evidence.end}{" "}
-                {context.evidence.truncated ? " · 已截取片段" : ""}
-              </small>
-              <p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{context.text}</p>
+                    });
+                    accept([result]);
+                  })
+                }
+              >
+                核对原文
+              </button>
             </div>
           )}
         </>
       )}
+      {windows.map((context, index) => (
+        <div className="on-card" key={context.fingerprint}>
+          <div className="on-line">
+            <strong>
+              文档 {index + 1} ·{" "}
+              {docs.find((c) => c.id === context.evidence.source)?.name ?? "来源不可用"}
+              {context.title && " · " + context.title}
+            </strong>
+            {context.change && (
+              <small className="on-badge">
+                {
+                  { new: "近期未采纳", unchanged: "与上次一致", changed: "原文有更新" }[
+                    context.change
+                  ]
+                }
+              </small>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                reset();
+                setWindows(windows.filter((w) => w !== context));
+              }}
+            >
+              移除片段
+            </button>
+          </div>
+          <small>
+            位置 {context.evidence.start}–{context.evidence.end}{" "}
+            {context.evidence.truncated ? " · 已截取片段" : ""}
+          </small>
+          <p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{context.text}</p>
+        </div>
+      ))}
       <label className="on-check">
-        <input type="checkbox" checked={confirmed} onChange={(e) => confirm(e.target.checked)} />
+        <input type="checkbox" checked={advanced} onChange={(e) => deep(e.target.checked)} />
+        深度复核 · 用第二次本地推理分析别名、复合键、关系方向和跨文档冲突
+      </label>
+      <label className="on-check">
+        <input type="checkbox" checked={queued} onChange={(e) => queue(e.target.checked)} />
+        后台生成 · 加密保存任务输入，可在建模建议页查看进度和取消
+      </label>
+      {queued && <p>已启动后台进程时可以关闭页面。否则请保留本页，等待浏览器推进任务。</p>}
+      <label className="on-check">
+        <input
+          type="checkbox"
+          checked={confirmed}
+          disabled={!!source}
+          onChange={(e) => confirm(e.target.checked)}
+        />
         确认将需求、所选目录的名称与类型、已核对的片段交给本机 Ollama · {model}
       </label>
       <p>不发送表内记录。请先核对文档中的敏感信息。生成结果需要逐项选择、校验和审阅。</p>
       <button
         className="primary"
         type="button"
-        disabled={!ready || !confirmed || !goal.trim() || (!!source && !context)}
+        disabled={
+          !ready ||
+          !confirmed ||
+          !goal.trim() ||
+          !!source ||
+          windows.some((w) => !docs.some((c) => c.id === w.evidence.source))
+        }
         onClick={async () => {
           wait(true);
           try {
-            await generate({
-              goal,
-              consent: true,
-              evidence: context
-                ? { ...locator(context.evidence), fingerprint: context.fingerprint }
-                : undefined,
-            });
+            await generate(
+              {
+                goal,
+                advanced,
+                consent: true,
+                documents: windows.length
+                  ? windows.map((w) => ({ ...locator(w.evidence), fingerprint: w.fingerprint }))
+                  : undefined,
+              },
+              queued,
+            );
           } finally {
             wait(false);
           }
         }}
       >
-        {pending ? "本机正在生成建议…" : "生成 AI 建模建议"}
+        {pending ? "本机正在处理…" : queued ? "提交后台建模任务" : "生成 AI 建模建议"}
       </button>
     </>
   );
 }
 
-export function Provenance({ id, ai }: { id: string; ai: Generation }) {
+function documents(ai: Generation) {
+  return ai.documents ?? (ai.evidence ? [ai.evidence] : []);
+}
+function Passage({
+  id,
+  reference,
+  match,
+  title,
+}: {
+  id: string;
+  reference: ModelEvidence;
+  match?: EvidenceMatch;
+  title: string;
+}) {
   const [quote, set] = useState("");
-  const ref = ai.evidence;
+  return (
+    <>
+      <button
+        type="button"
+        onClick={async () => {
+          set("正在回查…");
+          try {
+            const now = await request<WindowResult>("ai-context", {
+              id,
+              evidence: locator(reference),
+            });
+            const e = now.evidence;
+            if (
+              e.digest !== reference.digest ||
+              e.revision !== reference.revision ||
+              e.chunk !== reference.chunk ||
+              e.document !== reference.document ||
+              e.start !== reference.start ||
+              e.end !== reference.end
+            ) {
+              set("原文已变化，请重新核对建模依据");
+              return;
+            }
+            set(match ? now.text.slice(match.start - e.start, match.end - e.start) : now.text);
+          } catch {
+            set("无法复核原文，请核对来源授权与可用性");
+          }
+        }}
+      >
+        {title}
+      </button>
+      {quote && (
+        <p className="oi-quote" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+          {quote}
+        </p>
+      )}
+    </>
+  );
+}
+export function BasisDetails({
+  id,
+  ai,
+  basis,
+}: {
+  id: string;
+  ai: Generation;
+  basis: SuggestionBasis;
+}) {
+  const refs = documents(ai);
+  return (
+    <details>
+      <summary>
+        {basis.column ? "目录映射 · " : ""}
+        {basis.matches.length ? `原文定位 ${basis.matches.length} 处` : "无直接文字匹配"}
+      </summary>
+      {basis.column && <small style={{ overflowWrap: "anywhere" }}>来源标识 {basis.column}</small>}
+      {basis.matches.map((match) => {
+        const ref = refs[match.index];
+        if (!ref) return null;
+        const tone = { positive: "提及", negative: "否定", uncertain: "不确定" }[match.polarity];
+        return (
+          <div key={match.index + "-" + match.start}>
+            <Passage
+              id={id}
+              reference={ref}
+              match={match}
+              title={`文档 ${match.index + 1} · ${match.semantic ? "语义匹配 · " : ""}${tone} · ${match.start}–${match.end}`}
+            />
+          </div>
+        );
+      })}
+    </details>
+  );
+}
+function CheckInputs({ id, run }: { id: string; run: string }) {
+  const [state, set] = useState("");
+  const [busy, wait] = useState(false);
+  const [changed, mark] = useState(false);
+  const names = { changed: "已变化", unchanged: "与采纳时一致", unavailable: "当前无法核验" };
+  async function verify() {
+    wait(true);
+    set("");
+    mark(false);
+    try {
+      const result = await request<{ changes: { label: string; state: keyof typeof names }[] }>(
+        "ai-recheck",
+        { id, run },
+      );
+      mark(result.changes.some((x) => x.state !== "unchanged"));
+      set(result.changes.map((x) => x.label + " · " + names[x.state]).join("　"));
+    } catch {
+      mark(true);
+      set("无法检查来源，请核对授权和连接状态。");
+    } finally {
+      wait(false);
+    }
+  }
+  return (
+    <div>
+      <button className="outline" type="button" disabled={busy} onClick={verify}>
+        {busy ? "检查中…" : "检查来源变化"}
+      </button>
+      {state && (
+        <div role="status" className={changed ? "oi-alert" : "oi-message"}>
+          {state}
+          {changed && <p>请重新核对来源，再生成差异建议。已发布版本保持不变。</p>}
+        </div>
+      )}
+    </div>
+  );
+}
+export function Provenance({ id, ai, run }: { id: string; ai: Generation; run?: string }) {
+  const refs = documents(ai);
+  const applied = new Set(ai.applied?.paths.map((p) => p.split("/")[0]));
   return (
     <div className="on-card" style={{ overflowWrap: "anywhere" }}>
       <strong>
         {ai.provider} · {ai.model}
       </strong>
+      {ai.catalog?.kind && (
+        <p>
+          结构来源 ·{" "}
+          {
+            {
+              auto: "Auto-Ontology 只读目录",
+              base: "工作区 Base",
+              postgres: "PostgreSQL 只读目录",
+            }[ai.catalog.kind]
+          }
+        </p>
+      )}
       {ai.applied && (
         <p>
           修订 {ai.applied.revision} · {ai.applied.actor} 采纳 {ai.applied.paths.length} 项
         </p>
       )}
-      {ref && (
-        <>
+      {run && (refs.length > 0 || ai.catalog) && <CheckInputs id={id} run={run} />}
+      {refs.map((ref, index) => (
+        <div key={ref.source + ref.chunk + ref.start}>
           <p>
-            文档 {ref.document} · 分块 {ref.chunk} · 位置 {ref.start}–{ref.end}
+            文档 {index + 1} · {ref.document} · 分块 {ref.chunk} · 位置 {ref.start}–{ref.end}
           </p>
-          <button
-            type="button"
-            onClick={async () => {
-              set("正在复核原文…");
-              try {
-                const current = await request<WindowResult>("ai-context", {
-                  id,
-                  evidence: locator(ref),
-                });
-                set(
-                  current.evidence.digest === ref.digest &&
-                    current.evidence.revision === ref.revision
-                    ? current.text
-                    : "原文已变化，请重新核对建模依据",
-                );
-              } catch {
-                set("无法复核原文，请核对来源授权与可用性");
-              }
-            }}
-          >
-            回查建模原文
-          </button>
-          {quote && <p style={{ whiteSpace: "pre-wrap" }}>{quote}</p>}
-        </>
+          <Passage
+            id={id}
+            reference={ref}
+            title={refs.length > 1 ? "回查建模原文 " + (index + 1) : "回查建模原文"}
+          />
+        </div>
+      ))}
+      {!!refs.length && (
+        <p>
+          原文定位包含名称匹配{ai.analysis ? "与 AI 语义建议" : ""}。请核对语境、否定词和统计口径。
+        </p>
       )}
+      {ai.analysis && (
+        <div>
+          <strong>语义复核 · 补充定位 {ai.analysis.matches} 处</strong>
+          {ai.analysis.notes.map((note) => (
+            <p key={note}>{note}</p>
+          ))}
+        </div>
+      )}
+      {ai.applied && ai.offered !== undefined && (
+        <p>
+          可选建议 {ai.offered} 项 · 采纳 {ai.applied.paths.length} 项{" "}
+          {ai.applied.reason && " · " + ai.applied.reason}
+        </p>
+      )}
+      {!!ai.feedback?.length && (
+        <details>
+          <summary>采纳后修改 · {ai.feedback.length} 项</summary>
+          {ai.feedback.map((f) => (
+            <p key={JSON.stringify(f)}>
+              {f.label} · {f.field}　{f.proposed || "空"} → {f.current || "空"}
+            </p>
+          ))}
+        </details>
+      )}
+      {!ai.applied && ai.basis?.some((b) => b.conflict) && (
+        <p className="oi-alert">存在文档冲突，采纳前需逐项复核。</p>
+      )}
+      {ai.applied &&
+        ai.basis
+          ?.filter((b) => applied.has(b.id))
+          .map((b) => (
+            <div key={b.id}>
+              <strong>{b.label}</strong>
+              {b.conflict && (
+                <p>
+                  {b.conflict} ·{" "}
+                  {ai.applied?.acknowledged?.includes(b.id) ? "已人工确认" : "待确认"}
+                </p>
+              )}
+              <BasisDetails id={id} ai={ai} basis={b} />
+            </div>
+          ))}
       <details>
         <summary>生成记录</summary>
         <p>输入摘要 {ai.inputHash}</p>
         <p>输出摘要 {ai.outputHash}</p>
+        {ai.analysis && <p>语义复核摘要 {ai.analysis.output}</p>}
         {ai.catalog && <p>目录摘要 {ai.catalog.digest}</p>}
-        {ref && <p>原文摘要 {ref.digest}</p>}
+        {refs.map((ref) => (
+          <p key={ref.source + ref.chunk + ref.start}>原文摘要 {ref.digest}</p>
+        ))}
         {ai.applied && <code>{ai.applied.paths.join(" · ")}</code>}
       </details>
     </div>
@@ -350,7 +651,7 @@ export function AiHistory({ id }: { id: string }) {
               : "暂无 AI 采纳记录"}
       </p>
       {items?.map((x) => (
-        <Provenance key={x.run} id={id} ai={x.ai} />
+        <Provenance key={x.run} id={id} ai={x.ai} run={x.run} />
       ))}
     </details>
   );

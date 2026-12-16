@@ -1,5 +1,15 @@
 # New Ontology · 团队候选版
 
+[M11～M13 目标和开发顺序](docs/ontology/M1113_PLAN.md) · [首批交付与复跑](docs/ontology/M11_ACCEPTANCE.md) · [协同建模操作](docs/ontology/THREE_SYSTEMS_MANUAL.md#M11) · [本机质检查询](http://127.0.0.1:15443/ontology?open=m7d520190&questions=1)
+
+M11 首批构建 `oHZEBOUeuOM0IJer1pDI6` 支持浏览已登记的 WeKnora 知识库，勾选分块并联合只读目录建模。Auto-Ontology 提供结构，New Ontology 调用本机 Ollama 生成建议。审阅页可复核来源变化，指标与问答页可查看受控 Text to QL 计划及实际执行引擎。
+
+[M9、M10 剩余 16 项开发交付与复跑](docs/ontology/M910_FINAL.md) · [后台建模及修改对比](http://127.0.0.1:15441/ontology?open=mb881e1d9) · [十万实例演示](http://127.0.0.1:15441/ontology?open=m04916304)
+
+M10 构建 `mJEoGa9iki72-b5b_zs15`。本机启动脚本会执行 PostgreSQL 迁移 0057，增加可重建的键与关系索引。后台建模需配置稳定的服务端加密密钥，具体配置、试用账号和外部授权边界见交付说明。
+
+[M9～M10 第二批验收](docs/ontology/M910_SECOND.md) · [多文档冲突复核](http://127.0.0.1:15441/ontology?open=m7861d82f) · [十万实例演示](http://127.0.0.1:15441/ontology?open=mca183786)
+
 [M9～M10 首条业务流程、复跑与验收](docs/ontology/M910_ACCEPTANCE.md) · [本机演示](http://127.0.0.1:15441/ontology?open=m1e2846cc) · [查询截图](docs/ontology/evidence/4zxvCDjehhKaNdSxfP1Fh/04-answer.png)
 
 在「建模建议」打开「AI 自动建模」，从已有表、文档或业务描述生成预览。可逐项采纳到草稿，在「审阅与版本」查看生成依据并发布。个人本机版使用 Ollama 的 `qwen2.5:3b`，团队版需配置 `ONTOLOGY_AI_MODEL`。演示链接指向本机独立 QA 库中这次验收的样例。

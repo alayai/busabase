@@ -1,7 +1,7 @@
 import "server-only";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomUUID } from "node:crypto";
-import { and, desc, eq, gt, inArray } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { getContextSpaceId, runWithBusabaseContext } from "../../context";
 import { getDb } from "../../db";
@@ -214,7 +214,7 @@ async function manage(m: Member, action: string, raw: Record<string, unknown>) {
       .where(and(eq(sessions.space, m.space), eq(sessions.subject, next.subject)));
     await tx
       .update(ontJobs)
-      .set({ state: "cancelled", until: null, lease: null })
+      .set({ state: "cancelled", until: null, lease: null, input:sql`${ontJobs.input}-'sealed'` })
       .where(
         and(
           eq(ontJobs.space, m.space),
@@ -264,6 +264,9 @@ const permits: Record<string, string[]> = {
     "metric-preview",
     "import-preview",
     "ai-preview",
+    "wk-documents","wk-chunks","wk-preview","ai-recheck",
+    "wk-sync-start","wk-sync-status","wk-sync-step","wk-sync-retry","wk-sync-cancel",
+    "ai-queue","ai-step","ai-result","ai-jobs","ai-retry","ai-cancel",
     "base-page",
     "ai-history",
     "ai-context",
@@ -279,7 +282,7 @@ const permits: Record<string, string[]> = {
     "job-retry",
     "candidate-decide",
   ],
-  reviewer: ["reject", "publish", "restore", "candidate-approve", "metric-certify", "ai-history", "ai-context"],
+  reviewer: ["reject", "publish", "restore", "candidate-approve", "metric-certify", "ai-history", "ai-context","ai-recheck"],
   source: ["doc-create", "source-add", "source-toggle", "source-probe", "auto-databases"],
   record: ["write", "delete"],
   export: ["export-model"],
@@ -313,6 +316,7 @@ export async function teamRequest<T>(
     }
     if (action === "create" && !m.models.includes("*")) deny();
     const allowed =
+      action === "instance-page" ? read && !agent :
       action === "list" || action === "get"
         ? read || role("source")
         : action === "sources"
@@ -323,11 +327,14 @@ export async function teamRequest<T>(
               ? read || agent
               : m.roles.some((r) => permits[r]?.includes(action));
     if (!allowed) deny();
+    if(action.startsWith("wk-sync-")&&(!m.models.includes("*")||!m.sources.includes("*")))deny();
     if (
       !m.models.includes("*") &&
       [
         "catalog-scan",
         "ai-preview",
+        "wk-documents","wk-chunks","wk-preview","ai-recheck",
+        "ai-queue","ai-step","ai-result","ai-jobs","ai-retry","ai-cancel",
         "base-page",
         "ai-history",
         "ai-context",
@@ -345,6 +352,7 @@ export async function teamRequest<T>(
       ![
         "list",
         "get",
+        "instance-page",
         "query-catalog",
         "query-plan",
         "query-execute",
@@ -365,7 +373,7 @@ export async function teamRequest<T>(
     )
       deny();
     if (
-      ["doc-create", "file", "reconcile", "catalog-scan", "import-apply","ai-preview","ai-context","ai-history","base-page"].includes(action) &&
+      ["doc-create", "file", "reconcile", "catalog-scan", "import-apply","ai-preview","ai-context","ai-history","base-page","ai-queue","ai-step","ai-result","ai-jobs","ai-retry","ai-cancel","wk-documents","wk-chunks","wk-preview","ai-recheck"].includes(action) &&
       !m.sources.includes("*")
     )
       deny();
@@ -401,6 +409,7 @@ export async function teamRequest<T>(
       ![
         "list",
         "get",
+        "instance-page",
         "sources",
         "candidates",
         "query-catalog",

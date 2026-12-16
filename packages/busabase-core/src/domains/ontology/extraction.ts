@@ -11,7 +11,7 @@ import { ontCandidates as candidates, ontJobs as jobs, ontModels } from "./schem
 export type Owner = { space: string; modelId: string; actor: string };
 type Job = typeof jobs.$inferSelect;
 function scope(o: Owner) {
-  return and(eq(jobs.space, o.space), eq(jobs.actor, o.actor), eq(jobs.modelId, o.modelId));
+  return and(eq(jobs.space, o.space), eq(jobs.actor, o.actor), eq(jobs.modelId, o.modelId),eq(jobs.kind,"extract"));
 }
 function summary(j: Job) {
   return {

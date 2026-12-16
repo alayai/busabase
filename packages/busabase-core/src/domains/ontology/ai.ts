@@ -1,6 +1,8 @@
 import "server-only";
 import type { DbInstance } from "../../db";
-import { compileSuggestion, generationSchema } from "./ai-model";
+import { buildBasis } from "./ai-evidence";
+import { applySemantic, semanticInput } from "./ai-analysis";
+import { compileSuggestion, constrainRequest, generationSchema } from "./ai-model";
 import { sourceFor } from "./assertions";
 import { configured, hash, locate, readSegment, unavailable } from "./connectors";
 import type { ModelEvidence, Proposal } from "./discovery";
@@ -65,36 +67,13 @@ const rules = [
   "若 catalog 为空，用 attributes 定义每个对象的属性及类型。只生成需求提到的对象、属性、关系和指标。",
 ].join("\n");
 
-export async function generate(
-  goal: string,
-  catalog: { source: string; report: Proposal; artifact: string } | undefined,
-  context: Awaited<ReturnType<typeof evidenceWindow>> | undefined,
+async function chat(
+  model: string,
+  rules: string,
+  content: string,
+  format: object,
   signal?: AbortSignal,
 ) {
-  const model = localModel();
-  if (!model) return unavailable("AI_DISABLED");
-  const data = catalog ? structuredClone(catalog.report.model) : undefined;
-  data?.concepts.sort((a, b) => a.label.localeCompare(b.label, "zh-CN"));
-  const content = JSON.stringify({
-    goal,
-    catalog:
-      data?.concepts.map((c) => ({
-        name: c.label,
-        fields: c.props.map((p) => ({
-          name: p.label,
-          type: p.kind,
-          key: p.key,
-          required: p.required,
-        })),
-        relations: data.relations
-          .filter((r) => r.from === c.id)
-          .map((r) => ({ name: r.label, to: data.concepts.find((t) => t.id === r.to)?.label })),
-      })) ?? [],
-    document: context?.text ?? "",
-  });
-  if (content.length > 6000 || (data?.concepts.length ?? 0) > 12) return unavailable("AI_LIMIT");
-  if (data && !data.concepts.some((c) => c.props.length)) return unavailable("AI_SCOPE");
-  const format = generationSchema(data);
   const timeout = AbortSignal.timeout(150000);
   let raw: unknown;
   try {
@@ -127,18 +106,91 @@ export async function generate(
   } catch {
     return unavailable(timeout.aborted ? "AI_TIMEOUT" : "AI_UNAVAILABLE");
   }
+  return raw;
+}
+export async function generate(
+  goal: string,
+  catalog: { source: string; report: Proposal; artifact: string } | undefined,
+  contexts: Awaited<ReturnType<typeof evidenceWindow>>[],
+  signal?: AbortSignal,
+  advanced = false,
+  progress?: () => Promise<void>,
+) {
+  const model = localModel();
+  if (!model) return unavailable("AI_DISABLED");
+  const data = catalog ? structuredClone(catalog.report.model) : undefined;
+  data?.concepts.sort((a, b) => a.label.localeCompare(b.label, "zh-CN"));
+  const content = JSON.stringify({
+    goal,
+    catalog:
+      data?.concepts.map((c) => ({
+        name: c.label,
+        fields: c.props.map((p) => ({
+          name: p.label,
+          type: p.kind,
+          key: p.key,
+          required: p.required,
+        })),
+        relations: data.relations
+          .filter((r) => r.from === c.id)
+          .map((r) => ({ name: r.label, to: data.concepts.find((t) => t.id === r.to)?.label })),
+      })) ?? [],
+    ...(contexts.length > 1
+      ? { documents: contexts.map((c, i) => ({ index: i + 1, text: c.text })) }
+      : { document: contexts[0]?.text ?? "" }),
+  });
+  if (content.length > 6000 || (data?.concepts.length ?? 0) > 12) return unavailable("AI_LIMIT");
+  if (data && !data.concepts.some((c) => c.props.length)) return unavailable("AI_SCOPE");
+  const format = generationSchema(data);
+  const raw = await chat(model, rules, content, format, signal);
   try {
-    const proposal = compileSuggestion(raw, catalog?.report);
+    const constrained = catalog ? { raw, warnings: [] } : constrainRequest(raw, goal);
+    const proposal = compileSuggestion(constrained.raw, catalog?.report);
+    proposal.loss.push(...constrained.warnings);
     proposal.ai = {
       provider: "Ollama",
       model,
       inputHash: hash([model, format, rules, content]),
       outputHash: hash(raw),
       ...(catalog ? { catalog: { source: catalog.source, digest: catalog.artifact } } : {}),
-      ...(context ? { evidence: context.evidence } : {}),
+      ...(contexts.length === 1 ? { evidence: contexts[0].evidence } : {}),
+      documents: contexts.map((c) => c.evidence),
+      basis: buildBasis(proposal, contexts),
     };
+    if (advanced) {
+      await progress?.();
+      const request = semanticInput(proposal, goal, contexts);
+      if (request.content.length > 7000) return unavailable("AI_LIMIT");
+      const analysis = await chat(
+        model,
+        request.instructions,
+        request.content,
+        request.format,
+        signal,
+      );
+      const details = applySemantic(proposal, analysis, request.lines, goal, !!catalog);
+      const fresh = buildBasis(proposal, contexts);
+      for (const b of fresh) {
+        const previous = proposal.ai.basis?.find((v) => v.id === b.id);
+        if (!previous) continue;
+        b.conflict ??= previous.conflict;
+        b.matches = [
+          ...previous.matches,
+          ...b.matches.filter(
+            (r) => !previous.matches.some((p) => r.index === p.index && r.start === p.start),
+          ),
+        ].slice(0, 12);
+      }
+      proposal.ai.basis = fresh;
+      proposal.ai.analysis = {
+        ...details,
+        input: hash([request.instructions, request.content, request.format]),
+        output: hash(analysis),
+      };
+    }
     return proposal;
   } catch (e) {
+    if (e instanceof Error && "code" in e) throw e;
     return unavailable(e instanceof Error && e.message === "AI_SCOPE" ? "AI_SCOPE" : "AI_INVALID");
   }
 }

@@ -15,10 +15,11 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { type Info, request } from "./client";
+import {InstancePicker} from "./instance-picker";
 import "./questions.css";
 
 type Props = { info: Info; draft: Model; locked: boolean; change: (m: Model) => void };
-type Plan = { trace: string; signature: string; expires: string; version: number; plan: Intent };
+type Plan = { trace: string; signature: string; expires: string; version: number; plan: Intent; engine:"postgres"|"model";planHash:string };
 type Reply = Answer & Partial<Plan> & { elapsed?: number; readAt?: string; watermark?: string };
 type Catalog = {
   metrics: { id: string; label: string; formula: string; certified: boolean; test?: string }[];
@@ -554,8 +555,8 @@ export function Questions(props: Props) {
                     统计月份
                     <input type="month" value={month} onChange={(e) => date(e.target.value)} />
                   </label>
-                  <label>
-                    起点实例
+                {info.live.counts?<InstancePicker info={info} label="起点实例" ids={root?[root]:[]} onChange={ids=>{locate(ids[0]??"");clear()}}/>:<label>
+                  起点实例
                     <select value={root} onChange={(e) => locate(e.target.value)}>
                       <option value="">不限</option>
                       {info.live.rows.map((r) => (
@@ -564,9 +565,9 @@ export function Questions(props: Props) {
                         </option>
                       ))}
                     </select>
-                  </label>
-                  <label>
-                    已发布路径
+                </label>}
+                <label>
+                  已发布路径
                     <select value={path} onChange={(e) => via(e.target.value)}>
                       <option value="">自动</option>
                       {m.paths?.map((p) => (
@@ -621,6 +622,12 @@ export function Questions(props: Props) {
               {plan && (
                 <div className="oq-block">
                   <h3>只读计划 · v{plan.version}</h3>
+                  <p>Text to QL · {plan.engine==="postgres"?"PostgreSQL 指标聚合":"本体查询引擎"}{plan.plan.evidence?" · 核验已批准文档证据":""}</p>
+                  <details>
+                    <summary>查看结构化查询计划</summary>
+                    <pre className="oq-intent">{JSON.stringify(plan.plan,null,2)}</pre>
+                    <small style={{overflowWrap:"anywhere"}}>计划摘要 {plan.planHash}</small>
+                  </details>
                   <p>
                     {catalog?.metrics.find((x) => x.id === plan.plan.metric)?.formula ??
                       "术语与实例查询"}
@@ -663,6 +670,13 @@ export function Questions(props: Props) {
                 <div className="oq-block" aria-live="polite">
                   <span className="on-badge">{status[answer.status]}</span>{" "}
                   <strong>{answer.message}</strong>
+                  {answer.plan?.evidence && answer.citations && (
+                    <div className="oq-evidence-count">
+                      已核验的文档引用 {answer.citations.length} 条
+                      {answer.count===0&&answer.citations.length>0&&" · 对应事实来自文档，业务表中暂无直接关联"}
+                    </div>
+                  )}
+                  {answer.engine&&<p>执行引擎 · {answer.engine==="postgres"?"PostgreSQL 指标聚合":"本体查询引擎"}</p>}
                   {typeof answer.value === "number" && (
                     <div className="oq-value">
                       {metricDef?.fn === "ratio"

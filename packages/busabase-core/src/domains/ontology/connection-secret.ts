@@ -48,6 +48,9 @@ function encryptionKey() {
   return createHash("sha256").update("ontology.external.v1\0").update(secret).digest();
 }
 export function sealConnection(value: ConnectionInput, context: string) {
+  return sealPayload(value,context);
+}
+export function sealPayload(value: unknown, context: string) {
   const iv = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", encryptionKey(), iv);
   cipher.setAAD(Buffer.from(context));
@@ -55,11 +58,12 @@ export function sealConnection(value: ConnectionInput, context: string) {
   return [iv, cipher.getAuthTag(), ciphertext].map((x) => x.toString("base64")).join(".");
 }
 export function openConnection(value: string, context: string) {
+  return connectionInput.parse(openPayload(value,context));
+}
+export function openPayload(value: string, context: string):unknown {
   const [iv, tag, data] = value.split(".").map((x) => Buffer.from(x, "base64"));
   const cipher = createDecipheriv("aes-256-gcm", encryptionKey(), iv);
   cipher.setAAD(Buffer.from(context));
   cipher.setAuthTag(tag);
-  return connectionInput.parse(
-    JSON.parse(Buffer.concat([cipher.update(data), cipher.final()]).toString("utf8")),
-  );
+  return JSON.parse(Buffer.concat([cipher.update(data), cipher.final()]).toString("utf8"));
 }

@@ -2,6 +2,9 @@ import "server-only";
 import {sourceAllowed,teamMode,teamScope} from "./team"
 import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { evidenceWindow, generate, localModel } from "./ai";
+import { references, requiredReviews } from "./ai-evidence";
+import { changesSinceApproval,duplicateHints } from "./ai-analysis";
+import { enqueue,modelTask,modelTasks,type JobLease } from "./ai-jobs";
 import { storage } from "openlib/storage";
 import { z } from "zod";
 import type { DbInstance } from "../../db";
@@ -30,6 +33,9 @@ import {
 import { applySelection, compareModels, type Proposal, portable, readModel } from "./discovery";
 import { listJobs, type Owner, runJob, startExtraction } from "./extraction";
 import { sourceInput, templateSchema } from "./knowledge";
+import {wkId} from "./weknora-browser";
+import {syncDocuments} from "./wk-sync";
+import {browseWk} from "./connectors";
 import { fail } from "./merge";
 import { type Model, modelSchema, validate } from "./model";
 import {
@@ -43,7 +49,16 @@ import {
 } from "./schema";
 
 const id = z.string().trim().min(1).max(150);
+const windowInput = z.strictObject({
+  source:id,document:id.optional(),chunk:id.optional(),
+  start:z.number().int().min(0).max(180000).default(0),
+  fingerprint:z.string().length(64).optional(),
+});
 const action = z.enum([
+  "wk-sync-start","wk-sync-step","wk-sync-status","wk-sync-retry","wk-sync-cancel",
+  "wk-documents","wk-chunks","wk-preview",
+  "ai-recheck",
+  "ai-queue","ai-step","ai-jobs","ai-result","ai-retry","ai-cancel",
   "ai-context",
   "base-page",
   "ai-preview",
@@ -75,13 +90,17 @@ const params = z
     id,
     action,
     after:id.optional(),
+    page:z.number().int().min(1).max(10000).default(1),
+    keyword:z.string().trim().max(120).default(""),
+    document:wkId.optional(),
+    picks:z.array(z.strictObject({document:wkId,chunk:wkId,start:z.number().int().min(0).max(179999).default(0),revision:z.number().int().nonnegative()})).min(1).max(4).optional(),
     goal: z.string().trim().min(1).max(1200).optional(),
+    advanced:z.boolean().default(false),
+    pinned:z.string().length(64).optional(),
     consent: z.literal(true).optional(),
-    evidence: z.strictObject({
-      source: id, document:id.optional(), chunk:id.optional(),
-      start:z.number().int().min(0).max(180000).default(0),
-      fingerprint:z.string().length(64).optional(),
-    }).optional(),
+    evidence: windowInput.optional(),
+    documents:z.array(windowInput).min(1).max(4).optional(),
+    acknowledged:z.array(id).max(2000).default([]),
     source: id.optional(),
     name: z.string().trim().max(100).optional(),
     config: sourceInput.optional(),
@@ -146,6 +165,99 @@ export async function integrate(db: DbInstance, item: Item, actor: string, raw: 
     o = { space, modelId, actor };
   const sourceWhere = and(eq(ontSources.space, space), eq(ontSources.modelId, modelId));
   switch (q.action) {
+    case "wk-sync-start":
+    case "wk-sync-status":
+    case "wk-sync-step":
+    case "wk-sync-retry":
+    case "wk-sync-cancel":
+      return syncDocuments(db,o,q.action,id.parse(q.source),q.job,q.key);
+    case "ai-recheck": {
+      const [saved]=await db.select({report:ontImports.report}).from(ontImports).where(and(
+        eq(ontImports.space,space),eq(ontImports.modelId,modelId),eq(ontImports.status,"applied"),
+        eq(ontImports.id,id.parse(q.run)),sql`${ontImports.source} like 'ai/%'`));
+      if(!saved?.report.ai?.applied)fail("未找到采纳记录");
+      const ai=saved.report.ai;
+      const changes=[];
+      if(ai.catalog){
+        try{
+          const fresh=await discover(db,item,ai.catalog.source,saved.report.bases);
+          changes.push({label:"结构目录",state:fresh.artifact===ai.catalog.digest?"unchanged":"changed"});
+        }catch{
+          changes.push({label:"结构目录",state:"unavailable"});
+        }
+      }
+      for(const [index,ref] of references(ai).entries()){
+        signal?.throwIfAborted();
+        const label=`文档 ${index+1}`;
+        try{
+          const fresh=await evidenceWindow(db,modelId,ref);
+          changes.push({label,state:fresh.fingerprint===hash(ref)?"unchanged":"changed"});
+        }catch{
+          changes.push({label,state:"unavailable"});
+        }
+      }
+      await assertNodePermission(modelId,"write");
+      return {changes};
+    }
+    case "wk-documents":
+    case "wk-chunks":
+    case "wk-preview": {
+      const source=id.parse(q.source);
+      const initial=await sourceFor(db,modelId,source);
+      const c=configured(initial);
+      if(c.kind!=="weknora")return unavailable("BAD_SOURCE");
+      const guard=async()=>{
+        signal?.throwIfAborted();
+        await assertNodePermission(modelId,"write");
+        const current=await sourceFor(db,modelId,source);
+        if(hash(current.config)!==hash(initial.config))return unavailable("SOURCE_CHANGED");
+      };
+      await probeKnowledge(c);
+      await guard();
+      if(q.action!=="wk-preview"){
+        const data=await browseWk(c,q.page,q.keyword,q.action==="wk-chunks"?wkId.parse(q.document):undefined);
+        await guard();
+        return data;
+      }
+      if(!q.picks)fail("请勾选待核对的分块");
+      const seen=new Set<string>();
+      const windows=[];
+      for(const ref of q.picks){
+        const key=JSON.stringify([ref.document,ref.chunk,ref.start]);
+        if(seen.has(key))fail("请勿重复选择片段");
+        seen.add(key);
+        const current=await evidenceWindow(db,modelId,{source,...ref});
+        if(current.evidence.revision!==String(ref.revision))return unavailable("EVIDENCE_CHANGED");
+        windows.push(current);
+        await guard();
+      }
+      const history=await db.select({documents:sql<unknown>`${ontImports.report}->'ai'->'documents'`})
+        .from(ontImports).where(and(eq(ontImports.space,space),eq(ontImports.modelId,modelId),
+          eq(ontImports.status,"applied"),sql`${ontImports.source} like 'ai/%'`))
+        .orderBy(desc(ontImports.createdAt)).limit(10);
+      const prior=history.flatMap(r=>Array.isArray(r.documents)?r.documents:[]);
+      await guard();
+      return {windows:windows.map(w=>{
+        const v=w.evidence;
+        const last=prior.find(e=>e?.source===source&&e.document===v.document&&e.chunk===v.chunk&&e.start===v.start);
+        return {...w,change:!last?"new":hash(last)===w.fingerprint?"unchanged":"changed"};
+      })};
+    }
+    case "ai-jobs":return modelTasks(db,o);
+    case "ai-cancel":
+    case "ai-retry":
+    case "ai-step":
+      return modelTask(db,o,id.parse(q.job),q.action,item.revision,async(payload,lease)=>{
+        const task=params.parse(payload);
+        if(task.action!=="ai-preview"||task.id!==modelId)fail("建模任务已失效");
+        return exchange(db,item,o,task,lease.signal,lease);
+      });
+    case "ai-result":{
+      const [job]=await db.select().from(ontJobs).where(and(eq(ontJobs.id,id.parse(q.job)),eq(ontJobs.space,space),
+        eq(ontJobs.modelId,modelId),eq(ontJobs.actor,actor),eq(ontJobs.kind,"model"),eq(ontJobs.state,"done")));
+      if(!job||job.version!==item.revision)fail("草稿已变更，请重新生成");
+      return exchange(db,item,o,{...q,run:id.parse(job.outcome.run),revision:item.revision});
+    }
     case "base-page":
       if(q.bases?.length!==1) fail("请选择一张工作区表");
       return previewBase(q.bases[0],q.after);
@@ -153,12 +265,12 @@ export async function integrate(db: DbInstance, item: Item, actor: string, raw: 
       if (!q.evidence) fail("请先选择文档来源");
       return evidenceWindow(db,modelId,q.evidence);
     case "ai-history": {
-      const rows=await db.select({run:ontImports.id,createdAt:ontImports.createdAt,
-        ai:sql<NonNullable<Proposal["ai"]>>`${ontImports.report}->'ai'`})
+      const rows=await db.select({run:ontImports.id,createdAt:ontImports.createdAt,report:ontImports.report})
         .from(ontImports).where(and(eq(ontImports.space,space),eq(ontImports.modelId,modelId),
           eq(ontImports.status,"applied"),sql`${ontImports.source} like 'ai/%'`))
         .orderBy(desc(ontImports.createdAt)).limit(10);
-      return rows.filter(r=>r.ai?.applied);
+      return rows.filter(r=>r.report.ai?.applied).map(({report,...rest})=>({...rest,ai:{...report.ai,
+        feedback:changesSinceApproval(report,item.draft)}}));
     }
     case "sources": {
       const docs = await db
@@ -300,12 +412,12 @@ export async function integrate(db: DbInstance, item: Item, actor: string, raw: 
         } else {
           await tx
             .update(ontJobs)
-            .set({ state: "cancelled", lease: null, until: null, updatedAt: new Date() })
+            .set({ state: "cancelled", lease: null, until: null, updatedAt: new Date(), input:sql`${ontJobs.input}-'sealed'` })
             .where(
               and(
                 eq(ontJobs.space, space),
                 eq(ontJobs.modelId, modelId),
-                sql`${ontJobs.input}->>'source' = ${source}`,
+                sql`(${ontJobs.input}->>'source' = ${source} or (${ontJobs.input}->'sources') ? ${source})`,
                 inArray(ontJobs.state, ["queued", "running"]),
               ),
             );
@@ -438,7 +550,7 @@ async function storeArtifact(item: Item, content: string) {
   if (!bytes.equals(Buffer.from(await storage.getObject(key)))) fail("RustFS 交换文件回读不一致");
   return digest;
 }
-async function exchange(db: DbInstance, item: Item, o: Owner, q: Params, signal?:AbortSignal) {
+async function exchange(db: DbInstance, item: Item, o: Owner, q: Params, signal?:AbortSignal, lease?:JobLease) {
   const { space, modelId } = o;
   const scope = and(
     eq(ontImports.space, space),
@@ -477,21 +589,39 @@ async function exchange(db: DbInstance, item: Item, o: Owner, q: Params, signal?
       eq(ontCatalogs.source, source),
     );
   }
-  if (q.action === "import-preview" || q.action === "catalog-scan" || q.action === "ai-preview") {
+  if (q.action === "import-preview" || q.action === "catalog-scan" || q.action === "ai-preview" || q.action==="ai-queue") {
     let source: string, report: Proposal, artifact: string;
-    if (q.action === "ai-preview") {
+    if (q.action === "ai-preview" || q.action==="ai-queue") {
       if (!q.goal || q.consent!==true || (q.bases && q.source)) fail("请确认发送范围并填写建模需求");
       const bases = q.bases ? [...new Set(q.bases)].sort() : undefined;
       const origin = bases ? "base/"+hash(bases) : q.source;
       const catalog=origin ? {source:origin,...await discover(db,item,origin,bases)} : undefined;
-      const context=q.evidence?await evidenceWindow(db,modelId,q.evidence):undefined;
-      if (context && q.evidence?.fingerprint!==hash(context.evidence)) fail("证据已变化，请重新预览原文");
-      report=await generate(q.goal,catalog,context,signal);
-      source="ai/"+hash([origin??"",context?.evidence.source??""]);
+      if(q.evidence && q.documents)fail("请只提交一组证据");
+      const contexts: Awaited<ReturnType<typeof evidenceWindow>>[]=[];
+      for (const ref of q.documents??(q.evidence?[q.evidence]:[])) {
+        const context=await evidenceWindow(db,modelId,ref);
+        if(ref.fingerprint!==context.fingerprint)fail("证据已变化，请重新预览原文");
+        if(contexts.some(c=>c.fingerprint===context.fingerprint))fail("同一片段只能选择一次");
+        contexts.push(context);
+      }
+      const origins=[...new Set(contexts.map(c=>c.evidence.source))].sort();
+      const pinned=hash([localModel(),catalog?.artifact??"",item.revision]);
+      if(lease&&q.pinned!==pinned)return unavailable("SOURCE_CHANGED");
+      if(q.action==="ai-queue"){
+        if(!localModel())return unavailable("AI_DISABLED");
+        return enqueue(db,o,item.revision,id.parse(q.key),[...origins,...(q.source?[q.source]:[])],
+          {action:"ai-preview",id:modelId,revision:item.revision,goal:q.goal,consent:true,advanced:q.advanced,bases,pinned,
+            source:q.source,documents:q.documents,evidence:q.evidence});
+      }
+      report=await generate(q.goal,catalog,contexts,signal,q.advanced,lease?.progress);
+      if(report.ai?.catalog&&catalog)
+        report.ai.catalog.kind=bases?"base":catalog.report.format==="Auto-Ontology"?"auto":"postgres";
+      report.loss.push(...duplicateHints(report.model,item.draft));
+      source="ai/"+hash([origin??"",origins.length>1?origins:origins[0]??""]);
       artifact=hash([report.ai,report.model]);
       await assertNodePermission(modelId,"write");
       if (origin && !bases) await sourceFor(db,modelId,origin);
-      if (context) await sourceFor(db,modelId,context.evidence.source);
+      for(const ref of origins)await sourceFor(db,modelId,ref);
     } else if (q.action === "import-preview") {
       const text = q.data ?? "";
       report = safe(() => readModel(text, "file/" + (q.name || "native")));
@@ -509,9 +639,18 @@ async function exchange(db: DbInstance, item: Item, o: Owner, q: Params, signal?
     const { baseline = empty, locks = [], ignored = [] } = catalog ?? {};
     const changes = safe(() => compareModels(baseline, item.draft, report.model, locks, ignored));
     const run = crypto.randomUUID();
-    await db
-      .insert(ontImports)
-      .values({ id: run, modelId, space, source, revision: item.revision, hash: artifact, report });
+    if(report.ai)report.ai.offered=changes.filter(c=>!["locked","ignored","missing"].includes(c.state)).length;
+    await db.transaction(async tx=>{
+      if(report.ai){
+        const [current]=await tx.select({id:ontModels.id}).from(ontModels).where(and(eq(ontModels.space,space),
+          eq(ontModels.id,modelId),eq(ontModels.revision,item.revision),isNull(ontModels.pending))).for("share");
+        if(!current)unavailable("VERSION_CHANGED");
+        const ids=[...references(report.ai).map(r=>r.source),report.bases?undefined:report.ai.catalog?.source];
+        for(const sourceId of ids)if(sourceId)await sourceFor(tx as unknown as DbInstance,modelId,sourceId,true);
+      }
+      await tx.insert(ontImports).values({id:run,modelId,space,source,revision:item.revision,hash:artifact,report});
+      if(lease)await lease.complete(tx as unknown as DbInstance,run);
+    });
     return { run, report, hash: artifact, changes, locks, ignored };
   }
   const [preview] = await db.select().from(ontImports).where(scope);
@@ -525,13 +664,23 @@ async function exchange(db: DbInstance, item: Item, o: Owner, q: Params, signal?
       const fresh=await discover(db,item,ai.catalog.source,report.bases);
       if (fresh.artifact!==ai.catalog.digest) fail("来源目录已更新，请重新生成");
     }
-    if (ai.evidence) {
-      const current=await evidenceWindow(db,modelId,ai.evidence);
-      if (hash(current.evidence)!==hash(ai.evidence)) fail("原文已变化，请重新生成");
+    for(const ref of references(ai)){
+      const current=await evidenceWindow(db,modelId,ref);
+      if(current.fingerprint!==hash(ref))fail("原文已变化，请重新生成");
     }
+    const reviews=requiredReviews(ai,q.selected);
+    if(q.action==="import-apply" && (reviews.some(r=>!q.acknowledged.includes(r)) || q.acknowledged.some(r=>!reviews.includes(r))))
+      fail("请逐项核对所选建议的文档冲突");
   } else if (!source.startsWith("file/")) {
     const fresh = await discover(db, item, source, report.bases);
     if (fresh.artifact !== preview.hash) fail("来源目录已更新，请重新扫描");
+  }
+  if(q.action==="ai-result"){
+    if(!report.ai)fail("预览已失效");
+    const [catalog]=await db.select().from(ontCatalogs).where(catalogScope(report.ai.catalog?.source??source));
+    const {baseline=empty,locks=[],ignored=[]}=catalog??{};
+    const changes=safe(()=>compareModels(baseline,item.draft,report.model,locks,ignored));
+    return {run:preview.id,hash:preview.hash,report,changes,locks,ignored};
   }
   return db.transaction(async (tx) => {
     const [locked] = await tx
@@ -549,9 +698,9 @@ async function exchange(db: DbInstance, item: Item, o: Owner, q: Params, signal?
     if (!locked) fail("草稿已更新，请重新预览");
     if (!source.includes("/")) await sourceFor(tx as unknown as DbInstance, modelId, source, true);
     if (source.startsWith("ai/") && report.ai) {
-      const refs=[report.ai.evidence?.source, report.bases?undefined:report.ai.catalog?.source];
+      const refs=[...references(report.ai).map(r=>r.source), report.bases?undefined:report.ai.catalog?.source];
       for (const ref of refs) if(ref) await sourceFor(tx as unknown as DbInstance,modelId,ref,true);
-      report.ai.applied={actor:o.actor,paths:[...new Set(q.selected)],revision:item.revision+1};
+      report.ai.applied={actor:o.actor,paths:[...new Set(q.selected)],revision:item.revision+1,acknowledged:requiredReviews(report.ai,q.selected),reason:q.reason};
     }
     const [run] = await tx.update(ontImports).set({ status: "applied", report }).where(scope).returning();
     if (!run) fail("预览已经关闭");

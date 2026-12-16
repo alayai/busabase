@@ -14,7 +14,8 @@ import { assertNodePermission, assertNodeVisible } from "../../logic/node-acl";
 import { ensureReady } from "../../logic/seed";
 import { activeModel, visibleEvidence } from "./assertions";
 import { hash } from "./connectors";
-import { digest, fail, inspect } from "./merge";
+import { bindings, digest, fail, inspect } from "./merge";
+import {executeMetric,supportsMetric} from "./metrics-sql";
 import { canonical, modelSchema, type Row } from "./model";
 import {
   type Answer,
@@ -114,7 +115,13 @@ export async function queryRequest(
   const check = async () => {
     signal?.throwIfAborted();
     await assertNodeVisible(modelId);
-    return activeModel(db, modelId);
+    return activeModel(db,modelId,undefined,m=>{
+      if(executing)return existing?.stats.sqlMetric===true;
+      if(q.action==="query-catalog")return true;
+      if(q.question && !m.measures?.some(d=>d.label===q.question))return false;
+      const parsed=parseIntent(m,[],q.question,q.intent??intentSchema.parse({}));
+      return !("status" in parsed) && supportsMetric(m,parsed);
+    });
   };
   try {
     if (q.action === "metric-preview") {
@@ -131,7 +138,7 @@ export async function queryRequest(
     }
     const live = await check();
     const { body, rows, version } = live;
-    const stamp = watermark(rows),
+    const stamp = live.validation?.stamp??watermark(rows),
       modelDigest = digest(body);
     if (q.action === "query-catalog") {
       const history = await db
@@ -194,6 +201,7 @@ export async function queryRequest(
           version,
           policy,
           plan,
+          stats:{sqlMetric:!!live.validation},
           planHash: hash(plan),
           watermark: stamp,
           state: blocked ? parsed.status : "planned",
@@ -210,6 +218,8 @@ export async function queryRequest(
           expires: job.expires,
           plan,
           status: "planned",
+          engine:live.validation?"postgres":"model",
+          planHash:job.planHash,
           watermark: stamp,
         };
     }
@@ -242,7 +252,9 @@ export async function queryRequest(
       .returning();
     if (!claimed) fail("计划已取消、已执行或已过期");
     try {
-      const result = executeIntent(body, rows, intent);
+      const plan=live.validation?(await bindings(db,body)).plans.find(p=>p.c.id===metric?.concept):undefined;
+      if(live.validation&&!plan)fail("指标映射发生变化，请刷新");
+      const result = plan?await executeMetric(db,body,plan,intent):executeIntent(body, rows, intent);
       const answer: Answer = result.answer;
       if (intent.term) {
         const [latest] = await db
@@ -314,9 +326,10 @@ export async function queryRequest(
         answer.message = "当前范围不开放原文";
       }
       const latest = await check();
-      if (latest.version !== version || watermark(latest.rows) !== stamp)
+      if (latest.version !== version || (latest.validation?.stamp??watermark(latest.rows)) !== stamp)
         fail("查询期间版本或数据已变化，请重新规划");
       const stats = {
+        sqlMetric:!!plan,
         ms: Date.now() - start,
         modelCalls: 0,
         modelCost: 0,
@@ -338,6 +351,7 @@ export async function queryRequest(
         watermark: stamp,
         planHash: job.planHash,
         elapsed: stats.ms,
+        engine:plan?"postgres":"model",
         readAt: new Date().toISOString(),
         plan: intent,
         modelCalls: 0,

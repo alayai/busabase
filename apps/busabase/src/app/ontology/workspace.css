@@ -16,6 +16,16 @@
 .on-app * {
   box-sizing: border-box;
 }
+.on-app .on-workflow {
+  max-width:1140px;
+  margin:12px auto 0;
+  padding:0 14px;
+}
+.on-app .on-workflow summary {color:var(--accent);font-size:13px;}
+.on-workflow > div {display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;}
+.on-workflow button {background:white;border:1px solid var(--line);}
+.on-workflow button[aria-current="step"] {background:var(--tint);color:var(--accent);}
+.on-workflow button small {color:var(--muted);}
 .on-app h1,
 .on-app h2,
 .on-app h3,

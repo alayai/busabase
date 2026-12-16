@@ -11,6 +11,7 @@ import {
 } from "busabase-core/ontology/model";
 import { ArrowRightLeft, Box, ChevronRight, Database, KeyRound, Plus, Trash2 } from "lucide-react";
 import { Canvas } from "./canvas";
+import { MappingPreview } from "./mapping-preview";
 import { concept, kinds, prop } from "./templates";
 
 type Props = {
@@ -435,9 +436,11 @@ export function Mappings({
   provision,
   check,
   preview,
+  counts,
 }: {
   m: Model;
   preview: Row[];
+  counts?:Record<string,number>;
   sources: Source[];
   change: (x: Model) => void;
   locked: boolean;
@@ -459,6 +462,7 @@ export function Mappings({
           生成表与关系
         </button>
       </div>
+      <MappingPreview model={m} sources={sources} locked={locked} change={change}/>
       {m.concepts
         .filter((c) => !c.abstract)
         .map((c) => {
@@ -541,7 +545,7 @@ export function Mappings({
               </table>
               {sample.length > 0 && (
                 <details open>
-                  <summary>校验范围 · 共 {sample.length} 条，预览前 5 条</summary>
+                  <summary>校验范围 · 共 {counts?.[c.id]??sample.length} 条，预览前 5 条</summary>
                   <div className="on-table">
                     <table>
                       <thead>

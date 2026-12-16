@@ -1,0 +1,68 @@
+{
+  "build": "oHZEBOUeuOM0IJer1pDI6",
+  "started": "2026-12-15T22:52:05.490Z",
+  "services": {
+    "weknora": "fixture",
+    "autoCatalog": "fixture",
+    "autoProbe": "skipped",
+    "ollama": "qwen2.5:3b",
+    "postgres": "ontology_m11_qa",
+    "rustfs": "ontology-m11-qa"
+  },
+  "checks": [
+    {
+      "name": "目录契约与授权拒绝",
+      "pages": [
+        10,
+        2
+      ],
+      "batch": 2,
+      "invalid": [
+        "tenant",
+        "kb",
+        "disabled",
+        "document",
+        "chunk",
+        "revision",
+        "revoked"
+      ]
+    },
+    {
+      "name": "模拟原文修订变更被识别，恢复原修订继续测试"
+    },
+    {
+      "name": "Edge 搜索、勾选、合并目录与原文、本机推理、双来源重验和采纳",
+      "namespace": "m2b3525f1",
+      "objects": [
+        "物料",
+        "质量问题"
+      ],
+      "relation": "涉及",
+      "source": "auto",
+      "model": "qwen2.5:3b",
+      "catalogDigest": "1d8b843ef4609e60e9f27fbf134ac519f310949db52e42f4e9c25d5ceb835932",
+      "documentDigest": "d2ed24648e3a669d9c6815ae8ed86c8062060195926ff9c39889ffe71b66e27c"
+    },
+    {
+      "name": "采纳后按来源检查目录与原文，变化及不可用状态分开呈现"
+    },
+    {
+      "name": "模拟远端文档停用和修订后均不再引用旧证据"
+    },
+    {
+      "name": "独立发布步骤、文档勾选抽取、批准前后及撤权、中文计划与引用",
+      "version": 1,
+      "revision": 3,
+      "question": "M01 的文档证据",
+      "planHash": "f5db65ff984c806d81fab648730649181efb771cc87a8d3d210eea4c2b171860",
+      "engine": "model",
+      "citations": 1,
+      "negativeCitations": 0,
+      "edge": "159.0.4402.55"
+    },
+    {
+      "name": "completed"
+    }
+  ],
+  "finished": "2026-12-15T22:52:18.870Z"
+}

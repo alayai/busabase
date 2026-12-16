@@ -119,6 +119,7 @@ async function backup() {
         "--no-acl",
         ...(mode === "drill" ? ["--exclude-schema=perf_*"] : []),
         "--exclude-table-data=public.ont_sessions",
+        "--exclude-table-data=public.ont_validation_index",
         "--file=" + dump,
       ],
       { env, windowsHide: true, timeout: 300000 },
@@ -181,6 +182,8 @@ async function restore() {
     );
     assert.deepEqual(await inventory(dest), manifest.tables);
     assert.equal((await dest`select count(*)::int n from ont_sessions`)[0].n, 0);
+    const indexed=(await dest`select to_regclass('public.ont_validation_index') is not null as ready`)[0].ready;
+    if(indexed)assert.equal((await dest`select count(*)::int n from ont_validation_index`)[0].n,0);
     await dest`update ont_jobs set state='cancelled',lease=null,lease_until=null where state in ('queued','running')`;
     await dest`update ont_query_runs set status='invalidated' where status in ('planned','executing')`;
     await dest`reindex table ont_models`;
@@ -215,6 +218,7 @@ async function restore() {
       assets: manifest.references.length,
       missingBlocked: mode === "drill",
       sessionsRestored: 0,
+      validationRowsRestored:indexed?0:undefined,
     };
     writeFileSync(join(output, "restore.json"), JSON.stringify(report, null, 2));
     console.log("PASS restore and SHA-256", target, Bucket, report.elapsedMs, entries.length);

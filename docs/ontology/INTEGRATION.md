@@ -1,5 +1,9 @@
 # 集成与语义处理
 
+## M11 的服务边界
+
+WeKnora 负责授权文档列表和分块回读，Auto-Ontology 负责已编译的结构化目录，New Ontology 汇合输入并执行受控推理、审阅和查询。2026-12-16 核对同级 Auto-Ontology OpenAPI 1.3.0 与网关、Python 路由，未发现 WeKnora 原文直接触发本体生成的公开接口。禁止将模型 YAML 导入、全局编译设置或语义重置当作文档建模接口。具体依据和适配策略见[阶段计划](M1113_PLAN.md#第一批的架构决策)。
+
 [M6 问答与只读 MCP 的运行配置、试用步骤和证据](M6_ACCEPTANCE.md)
 
 [返回开发计划](../../DEVELOPMENT_PLAN.md) · [技术设计](TECHNICAL_DESIGN.md) · [验收矩阵](ACCEPTANCE.md)

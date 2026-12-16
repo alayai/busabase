@@ -10,6 +10,7 @@ const intentionalExclusions = {
   // The upstream per-space archive cannot restore the cross-references of the
   // PostgreSQL + RustFS archive. The release restore drill validates these tables.
   ont_models:"Ontology recovery",
+  ont_validation_index:"Disposable ontology constraint indexes rebuilt from Base heads",
   ont_versions:"Ontology recovery",
   ont_checks:"Ontology recovery",
   ont_outbox:"Ontology recovery",
