@@ -76,6 +76,10 @@ export type Generation = {
   applied?: { actor: string; paths: string[]; revision: number; acknowledged?: string[];reason?:string };
 };
 export type Proposal = {
+  adjustments?:{
+    actor:string;revision:number;job:string;fingerprint:string;evidence:ModelEvidence;
+    fields:{path:string;before:string;after:string;start:number;end:number}[];
+  }[];
   ai?: Generation;
   dataDigest?: string;
   model: Model;
@@ -139,7 +143,7 @@ export const kindFor = (t: string): Prop["kind"] =>
         ? "date"
         : "text";
 const sum = (m: Model) => createHash("sha256").update(canonical(m)).digest("hex");
-const stripped = (model: Model): Model =>
+export const stripped = (model: Model): Model =>
   modelSchema.parse({
     concepts: model.concepts.map((c) => ({ ...c, mapping: {}, base: "", strict: false })),
     relations: model.relations,

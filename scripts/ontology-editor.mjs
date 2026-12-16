@@ -80,6 +80,8 @@ try {
   assert.ok(layout.length);
   await p.reload();
   await wait("对象定义");
+  // React Flow lays out edge paths after the designer panel has mounted.
+  await p.locator(".react-flow__edge").nth(1).waitFor({ state: "attached" });
   assert.equal(await p.locator(".react-flow__edge").count(), 2);
   assert.deepEqual(
     await p.evaluate(() =>

@@ -1,5 +1,6 @@
 import "server-only";
-import { and, eq, inArray, lt, or, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
+import { busabaseNodes as nodes } from "../../db/schema";
 import { LOCAL_SPACE_ID, runWithLocalContext } from "../../context";
 import { getDb } from "../../db";
 import { CURRENT_USER_ID } from "../../logic/kernel";
@@ -35,6 +36,8 @@ export async function dispatchExtraction(space: string, model?: string) {
       checkpoint: jobs.checkpoint,
     })
     .from(jobs)
+    .innerJoin(nodes, and(eq(nodes.id, jobs.modelId), eq(nodes.spaceId, jobs.space),
+      isNull(nodes.archivedAt), isNull(nodes.deletedAt)))
     .where(
       and(
         eq(jobs.space, space),
@@ -65,14 +68,14 @@ export async function dispatchExtraction(space: string, model?: string) {
   } catch (error) {
     // Do not change a task taken over by another worker or already cancelled.
     const code = error instanceof Error && "code" in error ? error.code : undefined;
-    if (
-      !(error instanceof TeamError) &&
-      !["FORBIDDEN", "NOT_FOUND", "UNAUTHORIZED"].includes(String(code))
-    )
-      throw error;
+    const cancel = error instanceof TeamError ||
+      ["FORBIDDEN", "NOT_FOUND", "UNAUTHORIZED"].includes(String(code));
+    // Quarantine a broken job that failed before claiming its lease. The
+    // matching attempt/checkpoint guard protects concurrent workers.
     await db
       .update(jobs)
-      .set({ state: "cancelled", until: null, lease: null, updatedAt: new Date(),input:sql`${jobs.input}-'sealed'` })
+      .set({ state: cancel ? "cancelled" : "failed", until: null, lease: null, updatedAt: new Date(),
+        ...(cancel ? { input:sql`${jobs.input}-'sealed'` } : { outcome: {error:"DISPATCH_FAILED"} }) })
       .where(
         and(
           eq(jobs.id, id),
@@ -83,6 +86,6 @@ export async function dispatchExtraction(space: string, model?: string) {
           eligible,
         ),
       );
-    return "cancelled";
+    return cancel ? "cancelled" : "failed";
   }
 }

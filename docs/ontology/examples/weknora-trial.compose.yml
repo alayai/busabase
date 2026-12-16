@@ -1,16 +1,21 @@
-# Overlay for WeKnora-main 0.9.1. Run with project name wk-ontology-trial.
+# Legacy entry point. Prefer WeKnora-main/restart.bat and its Windows overlay.
 # Paths are relative to the first compose file (WeKnora-main/docker-compose.yml).
 services:
   frontend:
     container_name: wk-ontology-trial-frontend
     ports: !override ["127.0.0.1:18081:80"]
   app:
-    container_name: wk-ontology-trial-app
-    env_file: !override
-      - ${WK_TRIAL_ENV:-.env.weknora-trial}
+    extends:
+      file: docker-compose.windows.yml
+      service: app
+    env_file: !override [".env.weknora-trial"]
     ports: !override ["127.0.0.1:18082:8080"]
   docreader:
     container_name: wk-ontology-trial-docreader
+  docreader-auth-init:
+    extends:
+      file: docker-compose.windows.yml
+      service: docreader-auth-init
   postgres:
     container_name: wk-ontology-trial-postgres
     ports: !reset []

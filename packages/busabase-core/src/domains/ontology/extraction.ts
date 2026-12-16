@@ -6,6 +6,7 @@ import { activeModel, sourceFor } from "./assertions";
 import { hash, locate, message, readSegment, unavailable } from "./connectors";
 import { type Evidence, suggest, type Template, templateSchema } from "./knowledge";
 import { fail } from "./merge";
+import { lockCurrentGrant } from "./team";
 import { ontCandidates as candidates, ontJobs as jobs, ontModels } from "./schema";
 
 export type Owner = { space: string; modelId: string; actor: string };
@@ -218,6 +219,13 @@ export async function runJob(
     const checkpoint = job.checkpoint + Number(!!target);
     const state = checkpoint >= plan.length ? "done" : "queued";
     await db.transaction(async (tx) => {
+      await lockCurrentGrant(tx as unknown as DbInstance);
+      const [m] = await tx
+        .select({id:ontModels.id})
+        .from(ontModels)
+        .where(and(eq(ontModels.space, space),eq(ontModels.id, modelId),eq(ontModels.active, job.version)))
+        .for("share");
+      if (!m) unavailable("VERSION_CHANGED");
       // Take the source lock before the job lock, in the same order as source-toggle.
       await sourceFor(tx as unknown as DbInstance, modelId, sourceId, true);
       // A cancelled or superseded worker must never write candidates or advance the checkpoint.
@@ -234,18 +242,6 @@ export async function runJob(
         .where(held)
         .returning();
       if (!own) return;
-      const [m] = await tx
-        .select()
-        .from(ontModels)
-        .where(
-          and(
-            eq(ontModels.space, space),
-            eq(ontModels.id, modelId),
-            eq(ontModels.active, job.version),
-          ),
-        )
-        .for("share");
-      if (!m) unavailable("VERSION_CHANGED");
       if (batch.length) await tx.insert(candidates).values(batch).onConflictDoNothing();
     });
   } catch (e) {

@@ -28,7 +28,7 @@ import {
   reference,
 } from "./query";
 import { ontModels, ontQueryRuns as runs, ontMetricTests as tests } from "./schema";
-import { policyRevision, teamScope } from "./team";
+import { lockCurrentGrant, policyRevision, teamScope } from "./team";
 
 export const queryActions = z.enum([
   "query-plan",
@@ -193,7 +193,7 @@ export async function queryRequest(
       const plan = blocked
         ? { blocked: parsed.status }
         : Object.fromEntries(Object.entries(parsed).filter(([, v]) => v !== undefined));
-      const [created] = await db
+      const savePlan = (conn: typeof db) => conn
         .insert(runs)
         .values({
           ...identity,
@@ -208,6 +208,13 @@ export async function queryRequest(
           expires: new Date(Date.now() + 120000),
         })
         .returning();
+      // A concurrent grant change invalidates existing plans. Serialize new
+      // inserts with that change, without holding the lock during execution.
+      const [created] = teamScope() ? await db.transaction(async tx => {
+        const conn = tx as unknown as typeof db;
+        await lockCurrentGrant(conn);
+        return savePlan(conn);
+      }) : await savePlan(db);
       if (blocked) return { ...parsed, trace: created.id, version };
       job = created;
       if (q.action === "query-plan")

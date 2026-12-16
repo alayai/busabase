@@ -64,7 +64,7 @@ type Run = {
   locks: string[];
   ignored: string[];
 };
-type Props = { info: Info; discovery: boolean; reload: (message?:string) => Promise<void>; dirty: boolean };
+type Props = { info: Info; discovery: boolean; reload: (message?:string) => Promise<void>; dirty: boolean; canExport:boolean };
 type Shared = Props & {
   data: Sources;
   refresh: () => Promise<void>;
@@ -198,7 +198,7 @@ export function Integrations(props: Props) {
     </section>
   );
 }
-function SourcePanel({ data, info, discovery, perform, refresh, notice, busy }: Shared) {
+function SourcePanel({ data, info, discovery, perform, refresh, notice, busy, canExport }: Shared) {
   const { id } = info.model;
   const [profile, choose] = useState(""),
     [scope, pick] = useState(""),
@@ -368,7 +368,7 @@ function SourcePanel({ data, info, discovery, perform, refresh, notice, busy }: 
           </small>
         </p>
       </div>
-      {discovery && <ExportPanel info={info} perform={perform} busy={busy} />}
+      {discovery && canExport && <ExportPanel info={info} perform={perform} busy={busy} />}
     </>
   );
 }
@@ -1107,7 +1107,7 @@ function Discovery({ info, dirty, perform, reload, busy, data,notice }: Shared) 
               </>
             )}
             {ai ? <AiOptions scope={JSON.stringify([id,source,bases,data.aiModel])} id={id} model={data.aiModel} connections={data.connections}
-              initialSource={paired}
+              initialSource={paired} revision={revision} reload={reload}
               explain={explain} catalogKind={source==="base"?"base":remote.find(c=>c.id===source)?.kind}
               perform={perform} ready={ready} generate={scan}/> : <button className="primary" type="button" disabled={!ready} onClick={()=>scan()}>
               <SearchCheck size={15} />

@@ -106,6 +106,7 @@ export function AiOptions({
   explain,
   catalogKind,
   initialSource,
+  revision,reload,
 }: {
   id: string;
   model: string | null;
@@ -115,6 +116,8 @@ export function AiOptions({
   explain: (e: unknown) => string;
   catalogKind?: string;
   initialSource?: string;
+  revision:number;
+  reload:(message?:string)=>Promise<void>;
   perform: (work: () => Promise<void>) => Promise<void>;
   generate: (params: object, queued?: boolean) => Promise<void>;
 }) {
@@ -233,7 +236,7 @@ export function AiOptions({
               </label>
               {!manual && (
                 <KnowledgeSync key={"sync-"+source} id={id} source={source} remaining={4-windows.length}
-                  accept={accept} perform={perform} explain={explain}/>
+                  accept={accept} perform={perform} explain={explain} revision={revision} reload={reload}/>
               )}
               {!manual && (
                 <WeKnoraBrowser
@@ -625,7 +628,7 @@ export function Provenance({ id, ai, run }: { id: string; ai: Generation; run?: 
   );
 }
 export function AiHistory({ id }: { id: string }) {
-  const [items, set] = useState<{ run: string; ai: Generation }[]>();
+  const [items, set] = useState<{ run: string; ai: Generation; adjustments?:import("busabase-core/ontology/discovery").Proposal["adjustments"] }[]>();
   const [error, warn] = useState(false);
   return (
     <details
@@ -651,7 +654,15 @@ export function AiHistory({ id }: { id: string }) {
               : "暂无 AI 采纳记录"}
       </p>
       {items?.map((x) => (
-        <Provenance key={x.run} id={id} ai={x.ai} run={x.run} />
+        <div key={x.run}>
+          <Provenance id={id} ai={x.ai} run={x.run} />
+          {x.adjustments?.map(a=><details key={a.revision}>
+            <summary>文档规则修订 · 草稿 {a.revision} · {a.fields.length} 项</summary>
+            <p>采纳人 {a.actor} · 文档 {a.evidence.document} · 分块 {a.evidence.chunk} · 修订 {a.evidence.revision}</p>
+            {a.fields.map(f=><p key={f.path}>{f.path} · {f.before} → {f.after} · 原文 {f.start}–{f.end}</p>)}
+            <small>同步任务 {a.job} · 原文摘要 {a.evidence.digest}</small>
+          </details>)}
+        </div>
       ))}
     </details>
   );

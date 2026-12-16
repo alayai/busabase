@@ -36,6 +36,7 @@ export const message = (e: unknown) => (e instanceof SourceError ? e.code : "SOU
 const profile = z
   .object({
     id: z.string().regex(/^[a-z0-9_-]{1,60}$/i),
+    spaces: z.array(z.string().regex(/^team-[a-z0-9-]{1,48}$/)).min(1).max(100).optional(),
     kind: z.enum(["weknora", "auto", "postgres"]),
     endpoint: z.string().optional(),
     credentialRef: z.string().regex(/^ONTOLOGY_SOURCE_[A-Z0-9_]+$/),
@@ -72,8 +73,13 @@ export function profiles() {
   const config = process.env.ONTOLOGY_CONNECTIONS;
   if (!config) return [];
   try {
-    const rows = z.array(profile).max(20).parse(JSON.parse(config));
+    const all = z.array(profile).max(20).parse(JSON.parse(config));
+    const rows = process.env.ONTOLOGY_TEAM === "1"
+      ? all.filter((row) => row.spaces?.includes(getContextSpaceId()))
+      : all.filter((row) => !row.spaces);
     if (new Set(rows.map((x) => x.id)).size !== rows.length) unavailable("BAD_CONFIGURATION");
+    // A connection registered in another space must also fail on re-read by
+    // workers and existing sources, even after it disappears from the UI.
     return rows;
   } catch {
     return unavailable("BAD_CONFIGURATION");
@@ -112,9 +118,11 @@ export function signature(c: SourceConfig) {
   ]);
 }
 export function configured(s: SourceRow) {
+  if (s.space !== getContextSpaceId()) return unavailable("SCOPE_DENIED");
   if (s.disabled) return unavailable("SOURCE_DISABLED");
   let c = sourceInput.parse(s.config);
   if (typeof s.config.sealed === "string") {
+    if (process.env.ONTOLOGY_TEAM === "1") return unavailable("SCOPE_DENIED");
     try {
       const saved = directSource(
         openConnection(s.config.sealed, JSON.stringify([s.space, s.modelId, s.id])),

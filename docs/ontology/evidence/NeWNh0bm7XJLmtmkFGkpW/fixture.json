@@ -1,0 +1,89 @@
+{
+  "build": "NeWNh0bm7XJLmtmkFGkpW",
+  "started": "2026-12-16T01:57:36.204Z",
+  "services": {
+    "weknora": "fixture",
+    "autoCatalog": "fixture",
+    "autoProbe": "skipped",
+    "ollama": "qwen2.5:3b",
+    "postgres": "ontology_m11_qa",
+    "rustfs": "ontology-m11-qa"
+  },
+  "checks": [
+    {
+      "name": "分页同步、检查点重试、漂移重扫、重复与删除停用检测，数据库不保存正文",
+      "checkpoint": 16,
+      "unchanged": 12,
+      "delta": {
+        "added": 0,
+        "removed": 1,
+        "updated": 1,
+        "disabled": 1,
+        "unchanged": 9
+      }
+    },
+    {
+      "name": "目录契约与授权拒绝",
+      "pages": [
+        10,
+        2
+      ],
+      "batch": 2,
+      "invalid": [
+        "tenant",
+        "kb",
+        "disabled",
+        "document",
+        "chunk",
+        "revision",
+        "revoked"
+      ]
+    },
+    {
+      "name": "Edge 授权知识库同步",
+      "documents": 12,
+      "blocks": 12,
+      "checkpoint": 16
+    },
+    {
+      "name": "模拟原文修订变更被识别，恢复原修订继续测试"
+    },
+    {
+      "name": "Edge 搜索、勾选、合并目录与原文、本机推理、双来源重验和采纳",
+      "namespace": "m09b7d15e",
+      "objects": [
+        "物料",
+        "质量问题"
+      ],
+      "relation": "涉及",
+      "source": "auto",
+      "model": "qwen2.5:3b",
+      "catalogDigest": "1d8b843ef4609e60e9f27fbf134ac519f310949db52e42f4e9c25d5ceb835932",
+      "documentDigest": "d2ed24648e3a669d9c6815ae8ed86c8062060195926ff9c39889ffe71b66e27c"
+    },
+    {
+      "name": "Edge 自动映射仅修改编辑区，校验已匹配的表和业务键"
+    },
+    {
+      "name": "采纳后按来源检查目录与原文，变化及不可用状态分开呈现"
+    },
+    {
+      "name": "模拟远端文档停用和修订后均不再引用旧证据"
+    },
+    {
+      "name": "独立发布步骤、文档勾选抽取、批准前后及撤权、中文计划与引用",
+      "version": 1,
+      "revision": 3,
+      "question": "M01 的文档证据",
+      "planHash": "ee42b343be9b7bd62c38aa27c0f204b0c1372228e85cad8e756e09256dd8d589",
+      "engine": "model",
+      "citations": 1,
+      "negativeCitations": 0,
+      "edge": "159.0.4402.55"
+    },
+    {
+      "name": "completed"
+    }
+  ],
+  "finished": "2026-12-16T01:58:00.056Z"
+}

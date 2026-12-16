@@ -111,6 +111,14 @@ function Workspace({ account }: { account?: Account }) {
   const [previewCounts,setPreviewCounts]=useState<Record<string,number>>({});
   const [conflict, setConflict] = useState<Info>();
   const [loading, setLoading] = useState(true);
+  const canExport = permitted("export");
+  const exportDraft = (filename: string) => {
+    if (!info || !canExport) return;
+    void execute(async () => {
+      const {data} = await request<{data:string}>("export-draft", {id:info.model.id,draft:m});
+      download(filename,new Blob([data],{type:"application/json"}));
+    });
+  };
   const model = info?.model,
     locked = !!model?.pending,
     dirty = m !== model?.draft;
@@ -450,13 +458,14 @@ function Workspace({ account }: { account?: Account }) {
             </details>
           ))}
           <div className="on-line">
-            <button
+            {canExport && <button
               type="button"
               className="outline"
-              onClick={() => download("本地修改.json", new Blob([JSON.stringify(m, null, 2)]))}
+              disabled={busy}
+              onClick={() => exportDraft("本地修改.json")}
             >
               下载本页修改
-            </button>
+            </button>}
             <button type="button" onClick={() => execute(() => reload(conflict.model.id))}>
               载入服务器草稿
             </button>
@@ -688,17 +697,13 @@ function Workspace({ account }: { account?: Account }) {
                     {model.restoredFrom ? "基于历史版本 v" + model.restoredFrom : ""}
                   </p>
                 </div>
-                <button
+                {canExport && (editor || reviewer) && <button
                   type="button"
-                  onClick={() =>
-                    download(
-                      info.name + ".json",
-                      new Blob([JSON.stringify(m, null, 2)], { type: "application/json" }),
-                    )
-                  }
+                  disabled={busy}
+                  onClick={() => exportDraft(info.name + ".json")}
                 >
                   导出草稿
-                </button>
+                </button>}
                 <button
                   type="button"
                   disabled={locked || busy}
@@ -978,6 +983,7 @@ function Workspace({ account }: { account?: Account }) {
           )}
           {(tab === 5 || tab === 6) && (
             <Integrations
+              canExport={canExport}
               key={model.id + "-" + tab + "-" + model.revision}
               discovery={tab === 6}
               info={info}

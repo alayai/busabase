@@ -7,7 +7,7 @@ import { browseWk, configured, hash, message, probeKnowledge, unavailable } from
 import type { Owner } from "./extraction";
 import { fail } from "./merge";
 import { ontJobs as jobs } from "./schema";
-import { assertCurrent } from "./team";
+import { assertCurrent, lockCurrentGrant } from "./team";
 import { compareBlocks, type BlockStamp, type DocumentStamp, type BlockChange } from "./wk-delta";
 import { wkPageSize } from "./weknora-browser";
 
@@ -46,6 +46,12 @@ const enabled = or(
 );
 const clear = { lease: null, until: null };
 const scanOf = (job: Job) => job.input.scan as Scan;
+export async function completedScan(db:DbInstance,o:Owner,source:string,id:string){
+  const [job]=await db.select().from(jobs).where(group(o,source)).orderBy(desc(jobs.createdAt)).limit(1);
+  if(!job||job.id!==id||job.state!=="done"||scanOf(job).phase!=="done")fail("请刷新并使用最新完成的同步任务");
+  if(job.input.signature!==hash((await sourceFor(db,o.modelId,source)).config))fail("来源已更改，请重新同步");
+  return scanOf(job);
+}
 function summary(job: Job) {
   const scan = scanOf(job);
   return {
@@ -291,6 +297,7 @@ export async function syncDocuments(
     }
     await assertCurrent();
     await db.transaction(async (tx) => {
+      await lockCurrentGrant(tx as unknown as DbInstance);
       const live = await sourceFor(tx as unknown as DbInstance, o.modelId, source, true);
       if (hash(live.config) !== signature) unavailable("SOURCE_CHANGED");
       await tx

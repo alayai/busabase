@@ -1,5 +1,5 @@
 import "server-only";
-import {sourceAllowed,teamMode,teamScope} from "./team"
+import {lockCurrentGrant,sourceAllowed,teamMode,teamScope} from "./team"
 import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { evidenceWindow, generate, localModel } from "./ai";
 import { references, requiredReviews } from "./ai-evidence";
@@ -35,6 +35,7 @@ import { listJobs, type Owner, runJob, startExtraction } from "./extraction";
 import { sourceInput, templateSchema } from "./knowledge";
 import {wkId} from "./weknora-browser";
 import {syncDocuments} from "./wk-sync";
+import {reviewImpact} from "./wk-review";
 import {browseWk} from "./connectors";
 import { fail } from "./merge";
 import { type Model, modelSchema, validate } from "./model";
@@ -56,6 +57,7 @@ const windowInput = z.strictObject({
 });
 const action = z.enum([
   "wk-sync-start","wk-sync-step","wk-sync-status","wk-sync-retry","wk-sync-cancel",
+  "wk-sync-impact","wk-sync-apply",
   "wk-documents","wk-chunks","wk-preview",
   "ai-recheck",
   "ai-queue","ai-step","ai-jobs","ai-result","ai-retry","ai-cancel",
@@ -165,6 +167,9 @@ export async function integrate(db: DbInstance, item: Item, actor: string, raw: 
     o = { space, modelId, actor };
   const sourceWhere = and(eq(ontSources.space, space), eq(ontSources.modelId, modelId));
   switch (q.action) {
+    case "wk-sync-impact":
+    case "wk-sync-apply":
+      return reviewImpact(db,item,o,id.parse(q.source),id.parse(q.job),q,async (catalog,bases)=>(await discover(db,item,catalog,bases)).artifact);
     case "wk-sync-start":
     case "wk-sync-status":
     case "wk-sync-step":
@@ -269,7 +274,7 @@ export async function integrate(db: DbInstance, item: Item, actor: string, raw: 
         .from(ontImports).where(and(eq(ontImports.space,space),eq(ontImports.modelId,modelId),
           eq(ontImports.status,"applied"),sql`${ontImports.source} like 'ai/%'`))
         .orderBy(desc(ontImports.createdAt)).limit(10);
-      return rows.filter(r=>r.report.ai?.applied).map(({report,...rest})=>({...rest,ai:{...report.ai,
+      return rows.filter(r=>r.report.ai?.applied).map(({report,...rest})=>({...rest,adjustments:report.adjustments,ai:{...report.ai,
         feedback:changesSinceApproval(report,item.draft)}}));
     }
     case "sources": {
@@ -286,12 +291,15 @@ export async function integrate(db: DbInstance, item: Item, actor: string, raw: 
           ),
         );
       const sources = await db.select().from(ontSources).where(sourceWhere);
-      const connections = sources.filter(s=>sourceAllowed(s.id)).map((s) => {
-        let ready = true;
+      const connections = sources.filter(s=>sourceAllowed(s.id)).flatMap((s) => {
+        let ready = !s.disabled;
         try {
-          const c = configured(s);
+          // Keep authorized disabled connections manageable. A revoked
+          // workspace profile must not expose its cached database name.
+          const c = configured(teamMode() && s.disabled ? {...s, disabled:null} : s);
           if (c.kind === "doc" && !docs.some((x) => x.id === c.doc)) ready = false;
         } catch {
+          if (teamMode()) return [];
           ready = false;
         }
         let settings;
@@ -301,10 +309,11 @@ export async function integrate(db: DbInstance, item: Item, actor: string, raw: 
             settings = {endpoint, tenant, scope, auth};
           } catch { ready = false; }
         }
-        return { id: s.id, name: s.name, kind: s.kind, disabled: !!s.disabled, ready, settings, databaseName: s.config.databaseName };
+        return [{ id: s.id, name: s.name, kind: s.kind, disabled: !!s.disabled, ready, settings, databaseName: s.config.databaseName }];
       });
-      const manage=!teamMode()||teamScope()?.roles.includes("source")
-      return { aiModel:localModel(), docs:manage?docs:[], connections, registry:manage?registry():[], jobs: (await listJobs(db,o)).filter(j=>sourceAllowed(String(j.source))) };
+      const visible = new Set(connections.map(c=>c.id));
+      const manage=!teamMode()||!!(teamScope()?.roles.includes("source") && teamScope()?.sources.includes("*"))
+      return { aiModel:localModel(), docs:manage?docs:[], connections, registry:manage?registry():[], jobs: (await listJobs(db,o)).filter(j=>!teamMode() || visible.has(String(j.source))) };
     }
     case "doc-create": {
       if (!q.data?.trim() || q.data.length > 180000 || !q.name)
@@ -570,7 +579,9 @@ async function exchange(db: DbInstance, item: Item, o: Owner, q: Params, signal?
         ),
       );
     if (!v) fail("请选择已发布的版本");
-    const data = safe(() => portable(v.body, item.namespace, v.version, q.format, q.scope));
+    const body = v.body.attachments
+      ? {...v.body, attachments:v.body.attachments.filter(a=>sourceAllowed(a.id))} : v.body;
+    const data = safe(() => portable(body, item.namespace, v.version, q.format, q.scope));
     return {
       data,
       hash: await storeArtifact(item, data),
@@ -641,6 +652,7 @@ async function exchange(db: DbInstance, item: Item, o: Owner, q: Params, signal?
     const run = crypto.randomUUID();
     if(report.ai)report.ai.offered=changes.filter(c=>!["locked","ignored","missing"].includes(c.state)).length;
     await db.transaction(async tx=>{
+      await lockCurrentGrant(tx as unknown as DbInstance);
       if(report.ai){
         const [current]=await tx.select({id:ontModels.id}).from(ontModels).where(and(eq(ontModels.space,space),
           eq(ontModels.id,modelId),eq(ontModels.revision,item.revision),isNull(ontModels.pending))).for("share");

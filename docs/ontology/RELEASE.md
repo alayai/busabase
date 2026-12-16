@@ -31,7 +31,7 @@ node apps/busabase/server.js
 | `ONTOLOGY_ISSUER` | Keycloak 发行方地址，形如 `https://identity.example.org/realms/operations` |
 | `ONTOLOGY_CLIENT`、`ONTOLOGY_CLIENT_SECRET` | 客户端 ID，机密客户端另外注入客户端密钥 |
 | `ONTOLOGY_BOOTSTRAP` | 首批空间与成员的 JSON 数组。已存在的成员不会被覆盖 |
-| `ONTOLOGY_CONNECTIONS` | 服务端来源登记表。团队来源管理员从批准的授权范围中选择 |
+| `ONTOLOGY_CONNECTIONS` | 服务端来源登记表。团队模式下每条配置必须显式列出允许的工作空间，例如 `"spaces":["team-west"]`。未声明空间的配置只供本机模式使用。 |
 | `ONTOLOGY_MCP_TOKEN`、`ONTOLOGY_MCP_MODELS` | 可选只读 MCP 的独立随机令牌与本体 ID 清单，默认关闭 |
 | `ONTOLOGY_MCP_SUBJECT`、`ONTOLOGY_MCP_SPACE` | 团队 MCP 独立服务主体及空间，仅分配 agent 角色 |
 | `ONTOLOGY_READ_ONLY` | 设为 `1` 暂停本体业务写操作与任务推进。登录、审计及只读查询仍可能写入运行记录 |
@@ -49,6 +49,20 @@ node apps/busabase/server.js
 通过「成员与审计」新增、更新或撤销角色。管理员不能通过该页面更改自己的权限。建模、记录、复核、来源、导出和只读访问分别授予。模型及事实审批要求不同身份。服务账号独立使用 agent 角色。成员权限变更会撤销旧会话，取消该成员排队或运行中的任务并使未执行计划失效。审计窗口显示最近 100 条操作。
 
 `models` 是允许的本体 ID，`sources` 是允许读取的来源和附件 ID，`denied` 是排除的实例、对象、字段或关系 ID。涉及被排除字段的指标按保守策略停止执行。受限成员只能读取，团队建表、跨表预演和保存草稿需要空间级本体权限。来源登记需要来源管理权，记录写入需要 record，导出需要 export。
+
+团队版升级前，按空间分别核对 `spaces`、外部数据库或知识库的 `scopes` 以及 `credentialRef`。多个空间共享一个连接时逐个列出空间，禁止通配。Web 与 Worker 需使用相同登记表。撤销外部连接的空间授权后重新加载两个进程，旧来源将无法继续读取。
+
+团队版导出草稿和冲突备份需要建模或复核角色及独立的导出权限。导出的业务定义不含物理映射、强约束标志和附件引用。被限制读取附件的成员只能查看授权范围内的引用，不能用不完整的草稿覆盖完整版本。
+
+### 本机回归
+
+准备好隔离测试库和对象桶后，从项目根目录执行以下命令。脚本只接受本机 `ontology_test_mvp` 数据库和 `ontology-mvp-test` 桶，每次创建两个带有随机后缀的测试空间并保留测试记录。
+
+```powershell
+node --env-file=.env.test-mvp.local --conditions=react-server --import tsx scripts/ontology-priority-qa.mts
+```
+
+应看到六项通过，分别验证连接隔离与撤权、附件和导出、继承属性聚合、强引用约束、并发撤权回滚、归档队列。浏览器登录和按钮权限另外由 `scripts/ontology-team.mjs` 检查。
 
 ## 监控和恢复
 

@@ -16,6 +16,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "@playwright/test";
 import postgres from "postgres";
 
+const sidecar = process.env.BUSABASE_DESKTOP_DEV_SIDECAR === "1";
 const pg = new URL(process.env.PG_DATABASE_URL),
   bucket = new URL(process.env.STORAGE_URL);
 assert.equal(pg.host, "127.0.0.1:15432");
@@ -24,7 +25,7 @@ pg.pathname = "/ontology_test_mvp";
 bucket.pathname = "/ontology-mvp-test";
 const db = postgres(pg.href, { max: 2 });
 const id = randomUUID().slice(0, 8),
-  out = ".tmp/evidence/release/",
+  out = sidecar ? ".tmp/evidence/priority/" : ".tmp/evidence/release/",
   realm = "qa" + id;
 const keycloak = "ont-kc-" + id,
   origin = "http://127.0.0.1:15427",
@@ -63,7 +64,7 @@ const log = out + "team.txt";
 writeFileSync(
   log,
   "Build " +
-    readFileSync("apps/busabase/.next/BUILD_ID", "utf8").trim() +
+    readFileSync("apps/busabase/" + (sidecar ? ".next-desktop" : ".next") + "/BUILD_ID", "utf8").trim() +
     " · " +
     new Date().toISOString() +
     "\n",
@@ -184,7 +185,11 @@ try {
         ONTOLOGY_BOOTSTRAP: JSON.stringify(accounts),
         PG_DATABASE_URL: pg.href,
         STORAGE_URL: bucket.href,
-        ONTOLOGY_CONNECTIONS: "[]",
+        ONTOLOGY_CONNECTIONS: JSON.stringify([west,east].map(space=>({
+          id:"directory-"+space, kind:"auto", spaces:[space], scopes:["db-"+space],
+          endpoint:"http://127.0.0.1:1",credentialRef:"ONTOLOGY_SOURCE_QA",
+        }))),
+        ONTOLOGY_SOURCE_QA: randomUUID(),
       },
       stdio: ["ignore", fd, fd],
     },
@@ -252,8 +257,21 @@ try {
   const left = await prepare(a, b, 101),
     right = await prepare(d, e, 202);
   const model = { id: left.id };
+  assert.deepEqual((await a.call("sources", model)).registry.map(x=>x.id),["directory-"+west]);
+  assert.deepEqual((await d.call("sources", {id:right.id})).registry.map(x=>x.id),["directory-"+east]);
+  await a.call("auto-databases",{...model,profile:"directory-"+east},409);
+  await b.call("export-draft",model,403);
+  const exported = JSON.parse((await a.call("export-draft",model)).data);
+  assert.equal(exported.concepts[0].base,"");
+  assert.deepEqual(exported.concepts[0].mapping,{});
+  await b.p.goto(origin + "/ontology?node=" + left.id);
+  await b.p.getByRole("heading",{name:"审阅与版本"}).waitFor();
+  assert.equal(await b.p.getByRole("button",{name:"导出草稿"}).count(),0);
+  await a.p.goto(origin + "/ontology?node=" + left.id);
+  await a.p.getByRole("button",{name:"导出草稿"}).waitFor();
+  pass("P0/P1 workspace connector isolation, export policy and draft projection in Edge");
   const instance={...model,version:1,concept:"equipment"};
-  for (const action of ["wk-documents","wk-chunks","wk-preview","ai-recheck","wk-sync-start","wk-sync-step","wk-sync-cancel","wk-sync-status","wk-sync-retry"])
+  for (const action of ["wk-documents","wk-chunks","wk-preview","ai-recheck","wk-sync-start","wk-sync-step","wk-sync-cancel","wk-sync-status","wk-sync-retry","wk-sync-impact","wk-sync-apply"])
     await c.call(action, model, 403);
   const firstPage=await c.call("instance-page",instance);
   assert.equal(firstPage.total,1);
@@ -325,7 +343,7 @@ try {
   assert.equal(cancelled.checkpoint, 0);
   assert.equal(workerOnce(west),"extraction idle");
   const limited = await login(reviewer, west);
-  for (const action of ["wk-documents","wk-chunks","wk-preview","ai-recheck","wk-sync-start","wk-sync-step","wk-sync-cancel","wk-sync-status","wk-sync-retry"])
+  for (const action of ["wk-documents","wk-chunks","wk-preview","ai-recheck","wk-sync-start","wk-sync-step","wk-sync-cancel","wk-sync-status","wk-sync-retry","wk-sync-impact","wk-sync-apply"])
     await limited.call(action, model, 403);
   pass("M11 document, chunk, preview and adoption recheck denied for reader and source-restricted modeler");
   for (const action of ["base-page","ai-context","ai-preview","ai-history","ai-queue","ai-step","ai-jobs","ai-result","ai-retry","ai-cancel"])

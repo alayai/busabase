@@ -4,6 +4,8 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync, openSync, closeSync } from "node:fs";
 import { createServer } from "node:http";
 import { once } from "node:events";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "@playwright/test";
 import postgres from "postgres";
@@ -48,11 +50,14 @@ const pass = (name, details = {}) => {
 };
 const text =
   "物料按物料编号唯一标识，质量问题按问题编号唯一标识。物料可涉及多个质量问题。M01 涉及 Q01。M02 不涉及 Q02。";
+let changedText = "";
 let version = 1,
   invalid = "",
   catalogVersion = 1,
   autoReads = 0;
 const calls = [];
+let removed = false,
+  drift = false;
 const synthetic = createServer(async (req, res) => {
   const url = new URL(req.url, "http://localhost");
   const route = url.pathname;
@@ -105,7 +110,8 @@ const synthetic = createServer(async (req, res) => {
     knowledge_base_id: invalid === "kb" ? "outside" : "fixture",
     tenant_id: invalid === "tenant" ? 999 : 17,
     parse_status: "completed",
-    enable_status: invalid === "disabled" ? "disabled" : "enabled",
+    enable_status: invalid === "disabled" || (removed && id === "qa-3") ? "disabled" : "enabled",
+    updated_at: "2026-12-15T10:00:00Z",
     file_path: "private-location",
     file_type: "manual",
     title: "M9 QA " + id,
@@ -115,8 +121,8 @@ const synthetic = createServer(async (req, res) => {
     knowledge_id: invalid === "wrong" ? "other" : id,
     knowledge_base_id: "fixture",
     tenant_id: 17,
-    content: version === 1 ? text : text + "更新。",
-    content_revision: version,
+    content: version === 1 || id !== "qa-1" ? text : changedText || text + "更新。",
+    content_revision: id === "qa-1" ? version : 1,
     is_enabled: invalid !== "off",
     chunk_index: 0,
     start_at: 0,
@@ -125,12 +131,13 @@ const synthetic = createServer(async (req, res) => {
     return ok({ id: "fixture", tenant_id: 17, indexing_strategy: { graph_enabled: false } });
   if (route === "/api/v1/knowledge-bases/fixture/knowledge") {
     const q = url.searchParams.get("keyword") || "";
-    const rows = Array.from({ length: 12 }, (_, i) => doc("qa-" + (i + 1))).filter((d) =>
-      d.title.includes(q),
+    const rows = Array.from({ length: 12 }, (_, i) => doc("qa-" + (i + 1))).filter(
+      (d) => d.title.includes(q) && (!removed || d.id !== "qa-12") && (!drift || d.id !== "qa-11"),
     );
     const offset = (Number(url.searchParams.get("page")) - 1) * 10;
     return ok(rows.slice(offset, offset + 10), rows.length);
   }
+  if (invalid === "timeout" && route.startsWith("/api/v1/knowledge/qa-")) return send(503, {});
   if (route.startsWith("/api/v1/knowledge/qa-")) return ok(doc(route.split("/").at(-1)));
   if (route.startsWith("/api/v1/chunks/by-id/part-qa-"))
     return ok(part(route.split("/").at(-1).slice(5)));
@@ -259,6 +266,78 @@ try {
   const fixture = await add("分页测试", { kind: "weknora", profile: "contract", kb: "fixture" });
   source = await add("质检文档", { kind: "weknora", profile: "qawk", kb });
   const f = { source: fixture };
+  const startSync = (key = randomUUID()) => call("wk-sync-start", { ...f, key });
+  const stepSync = (job) => call("wk-sync-step", { ...f, job });
+  const drain = async (job) => {
+    let r;
+    for (let i = 0; i < 32; i++) {
+      r = await stepSync(job);
+      if (r.state === "done") return r;
+      assert.equal(r.state, "queued", JSON.stringify(r));
+    }
+    throw Error("sync never reached a terminal state");
+  };
+  const keySync = randomUUID();
+  const initial = await startSync(keySync);
+  assert.equal((await startSync()).id, initial.id);
+  const worker = await promisify(execFile)(
+    process.execPath,
+    [
+      "--conditions=react-server",
+      "--import",
+      "tsx",
+      "scripts/ontology-worker.mts",
+      "--once",
+      "--model=" + id,
+    ],
+    { env, windowsHide: true, timeout: 60000 },
+  );
+  assert.match(worker.stdout, /queued/);
+  assert.equal((await call("wk-sync-status", f)).page, 2);
+  const partial = await stepSync(initial.id);
+  invalid = "timeout";
+  const failed = await stepSync(initial.id);
+  assert.equal(failed.state, "failed");
+  assert.equal(failed.checkpoint, partial.checkpoint);
+  invalid = "";
+  assert.equal(
+    (await call("wk-sync-retry", { ...f, job: initial.id })).checkpoint,
+    partial.checkpoint,
+  );
+  const first = await drain(initial.id);
+  assert.equal(first.counts.added, 12);
+  assert.equal(first.watermark, "2026-12-15T10:00:00Z");
+  assert.equal((await startSync(keySync)).id, initial.id);
+  const repeated = await drain((await startSync()).id);
+  assert.equal(repeated.counts.unchanged, 12);
+  assert.deepEqual(repeated.changes, []);
+  const unstable = await startSync();
+  await stepSync(unstable.id);
+  drift = true;
+  assert.equal((await stepSync(unstable.id)).error, "SOURCE_CHANGED");
+  drift = false;
+  assert.equal((await call("wk-sync-retry", { ...f, job: unstable.id })).checkpoint, 0);
+  await call("wk-sync-cancel", { ...f, job: unstable.id });
+  assert.equal((await stepSync(unstable.id)).state, "cancelled");
+  version = 2;
+  removed = true;
+  const delta = await drain((await startSync()).id);
+  assert.deepEqual(delta.counts, { updated: 1, unchanged: 9, removed: 1, disabled: 1, added: 0 });
+  const dbSync = postgres(pg.href, { max: 1 });
+  try {
+    const [entry] = await dbSync`select input,outcome from ont_jobs where id=${delta.id}`;
+    assert.ok(!JSON.stringify(entry).includes("M01"));
+    assert.ok(!JSON.stringify(entry).includes("M9 QA"));
+  } finally {
+    await dbSync.end();
+  }
+  version = 1;
+  removed = false;
+  pass("分页同步、检查点重试、漂移重扫、重复与删除停用检测，数据库不保存正文", {
+    checkpoint: first.checkpoint,
+    unchanged: repeated.counts.unchanged,
+    delta: delta.counts,
+  });
   const a = await call("wk-documents", f),
     b = await call("wk-documents", { ...f, page: 2 });
   assert.equal(a.items.length, 10);
@@ -288,7 +367,9 @@ try {
   version = 2;
   await call("wk-preview", { ...f, picks }, /EVIDENCE_CHANGED/);
   version = 1;
+  const stopped = await startSync();
   await call("source-toggle", { ...f, disabled: true });
+  await call("wk-sync-step", { ...f, job: stopped.id }, /SOURCE_DISABLED/);
   await call("wk-documents", f, /SOURCE_DISABLED/);
   pass("目录契约与授权拒绝", {
     pages: [10, 2],
@@ -316,11 +397,35 @@ try {
       "保留物料和质量问题两个对象及对应业务键。物料按物料编号唯一标识，质量问题按问题编号唯一标识。添加一个关系，物料涉及多个质量问题，关系名为涉及，反向名为影响。无需指标。",
     );
   assert.equal(await page.getByLabel("建模文档").inputValue(), source);
+  await page.getByText("增量同步与变更建议", { exact: true }).click();
+  await click("wk-sync-start", button("同步知识库"));
+  await page.getByText(/同步完成 · 检查点/).waitFor({ timeout: 45000 });
+  const scan = await call("wk-sync-status", { source });
+  assert.equal(scan.state, "done");
+  assert.ok(scan.counts.added > 0);
+  await snap("09-sync");
+  await page
+    .getByLabel(/新增 · .*分块 1 · 修订/)
+    .first()
+    .check();
+  await click("wk-preview", button(/核对变更片段/));
+  await page
+    .getByText(/M01 涉及 Q01/)
+    .first()
+    .waitFor();
+  await button("移除片段").click();
+  await page.getByLabel("建模文档").selectOption(source);
+  pass("Edge 授权知识库同步", {
+    documents: scan.documents,
+    blocks: scan.blocks,
+    checkpoint: scan.checkpoint,
+  });
   await page.getByLabel("搜索知识库文档").fill("M9 QA");
   await click("wk-documents", button("搜索"));
   const entry = page.locator(".wk-entry").filter({ hasText: doc.title }).first();
   await click("wk-chunks", entry.getByRole("button", { name: "选择分块" }));
   await page
+    .locator(".wk-browser")
     .getByLabel(/分块 1 ·/)
     .first()
     .check();
@@ -398,6 +503,34 @@ try {
     documentDigest: ai.documents[0].digest,
   });
   const { revision } = await call("provision", { revision: saved.revision });
+  const mapName = "映射验收" + randomUUID().slice(0, 7);
+  const mapDraft = {
+    concepts: [
+      {
+        id: "sample",
+        label: mapName,
+        props: [{ id: "testcode", label: "编号", kind: "text", required: true, key: true }],
+      },
+    ],
+    relations: [],
+  };
+  const seedMap = await call("create", { name: mapName + "来源", draft: mapDraft });
+  const original = await call("provision", { id: seedMap.id, revision: 1 });
+  const target = await call("create", { name: mapName + "目标", draft: mapDraft });
+  await page.goto(origin + "/ontology?open=" + target.namespace);
+  await button("数据映射").click();
+  await button("匹配已有业务表").click();
+  await button("应用建议到编辑区").click();
+  assert.equal(
+    await page.getByLabel("绑定 " + mapName).inputValue(),
+    original.draft.concepts[0].base,
+  );
+  assert.equal((await call("get", { id: target.id })).model.draft.concepts[0].base, "");
+  const validation = await click("check", button("检查数据"));
+  assert.deepEqual(validation.issues, []);
+  await snap("10-mapping");
+  pass("Edge 自动映射仅修改编辑区，校验已匹配的表和业务键");
+  await page.goto(origin + "/ontology?open=" + created.namespace);
   await page.reload();
   await button("审阅与版本").click();
   await page.getByText("AI 建模依据与采纳记录").click();
@@ -466,6 +599,74 @@ try {
     assert.equal((await call("query-ask", { question })).status, "unanswerable");
     version = 1;
     pass("模拟远端文档停用和修订后均不再引用旧证据");
+    changedText = text.replace(
+      "物料可涉及多个质量问题。",
+      link.many ? "物料只能涉及一个质量问题。" : "物料可以涉及多个质量问题。",
+    );
+    version = 3;
+    const syncAgain = async () => {
+      const start = await call("wk-sync-start", { source, key: randomUUID() });
+      for (let i = 0; i < 32; i++) {
+        const r = await call("wk-sync-step", { source, job: start.id });
+        if (r.state === "done") return r;
+        assert.equal(r.state, "queued");
+      }
+      throw Error("sync timeout");
+    };
+    const current = (await call("get")).model;
+    const first = await syncAgain();
+    assert.equal(first.counts.updated, 1);
+    const latest = await syncAgain();
+    assert.equal(latest.counts.updated, 0);
+    const args = { source, job: latest.id, revision: current.revision };
+    await call("wk-sync-impact", { ...args, job: first.id }, /最新完成/);
+    await call("wk-sync-impact", { ...args, revision: undefined }, /草稿已更新/);
+    const impact = await call("wk-sync-impact", args);
+    const path = link.id + "/many";
+    const row = impact.rows.find((r) => r.path === path);
+    assert.equal(row?.state, "review", JSON.stringify(impact.rows));
+    assert.equal(changedText.slice(row.proof.start, row.proof.end), row.excerpt);
+    const accept = { ...args, key: impact.key, pinned: impact.pinned, selected: [path] };
+    await call("wk-sync-apply", { ...accept, selected: [link.id + "/from"] }, /可采纳/);
+    await call("wk-sync-apply", { ...accept, pinned: "0".repeat(64) }, /预览已失效/);
+    version = 4;
+    await call("wk-sync-apply", accept, /EVIDENCE_CHANGED/);
+    version = 3;
+    catalogVersion = 2;
+    await call("wk-sync-apply", accept, /目录已更新/);
+    catalogVersion = 1;
+    await call("source-toggle", { source, disabled: true });
+    await call("wk-sync-apply", accept, /SOURCE_DISABLED/);
+    await call("source-toggle", { source, disabled: false });
+    await page.goto(origin + "/ontology?open=" + created.namespace + "&discovery=1");
+    await button("选用目录并浏览 WeKnora").click();
+    await page.getByText("增量同步与变更建议", { exact: true }).click();
+    await page.getByLabel(/涉及.*多值/).check();
+    await snap("11-impact");
+    const accepted = await click("wk-sync-apply", button("采纳文档变更（1）"));
+    assert.equal(accepted.revision, current.revision + 1);
+    await call("wk-sync-apply", accept, /草稿已更新/);
+    const after = await call("get");
+    assert.equal(after.model.active, 1);
+    assert.equal(
+      after.history.find((v) => v.version === 1).body.relations.find((r) => r.id === link.id).many,
+      link.many,
+    );
+    assert.equal(after.model.draft.relations.find((r) => r.id === link.id).many, !link.many);
+    assert.deepEqual(after.model.draft.concepts, current.draft.concepts);
+    const history = await call("ai-history");
+    const audit = history.find((r) => r.run === preview.run).adjustments[0];
+    assert.equal(audit.fields[0].path, path);
+    assert.ok(!JSON.stringify(audit).includes("M01"));
+    assert.equal(audit.evidence.revision, "3");
+    pass("Edge 连续同步后保留待审变更、原文定位、目录和修订重验、单字段采纳及防重放", {
+      path,
+      active: after.model.active,
+      revision: accepted.revision,
+      before: row.current,
+      after: row.proposed,
+    });
+    version = 1;
   }
   await call("source-toggle", { source, disabled: true });
   assert.equal((await call("query-ask", { question })).status, "unanswerable");

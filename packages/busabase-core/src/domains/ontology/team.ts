@@ -3,9 +3,10 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomUUID } from "node:crypto";
 import { and, desc, eq, gt, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
-import { getContextSpaceId, runWithBusabaseContext } from "../../context";
-import { getDb } from "../../db";
+import { getContextSpaceId, runWithBusabaseContext, runWithSearchDatabase } from "../../context";
+import { type DbInstance, getDb } from "../../db";
 import { busabaseChangeRequests as requests } from "../../db/schema";
+import { ensureReady } from "../../logic/seed";
 import type { Model, Row } from "./model";
 import {
   ontAudit as audit,
@@ -137,6 +138,17 @@ export async function assertCurrent() {
   )
     deny();
 }
+
+// Serialize the final authorization check with team-grant. If a revocation
+// committed during the operation, roll back its writes before releasing them.
+export async function lockCurrentGrant(tx: DbInstance, m = teamScope()) {
+  if (!teamMode()) return;
+  if (!m) deny();
+  const [current] = await tx.select({ revision: members.revision }).from(members)
+    .where(and(eq(members.space, m.space), eq(members.subject, m.subject)))
+    .for("share");
+  if (!current || current.revision !== m.revision) deny();
+}
 export function restrictRows(m: Model, rows: Row[]) {
   const access = teamScope();
   if (!access?.denied.length) return rows;
@@ -201,6 +213,7 @@ async function manage(m: Member, action: string, raw: Record<string, unknown>) {
     deny();
   const condition = and(eq(members.space, m.space), eq(members.subject, next.subject));
   await db.transaction(async (tx) => {
+    await lockCurrentGrant(tx as unknown as DbInstance, m);
     const [old] = await tx.select().from(members).where(condition).for("update");
     if ((old?.revision ?? 0) !== raw.revision) throw new TeamError(409, "成员权限已更新，请刷新");
     if (old)
@@ -265,7 +278,7 @@ const permits: Record<string, string[]> = {
     "import-preview",
     "ai-preview",
     "wk-documents","wk-chunks","wk-preview","ai-recheck",
-    "wk-sync-start","wk-sync-status","wk-sync-step","wk-sync-retry","wk-sync-cancel",
+    "wk-sync-start","wk-sync-status","wk-sync-step","wk-sync-retry","wk-sync-cancel","wk-sync-impact","wk-sync-apply",
     "ai-queue","ai-step","ai-result","ai-jobs","ai-retry","ai-cancel",
     "base-page",
     "ai-history",
@@ -285,7 +298,7 @@ const permits: Record<string, string[]> = {
   reviewer: ["reject", "publish", "restore", "candidate-approve", "metric-certify", "ai-history", "ai-context","ai-recheck"],
   source: ["doc-create", "source-add", "source-toggle", "source-probe", "auto-databases"],
   record: ["write", "delete"],
-  export: ["export-model"],
+  export: ["export-model", "export-draft"],
   reader: ["query-catalog", "query-plan", "query-execute", "query-cancel", "query-ask", "download"],
   agent: ["query-catalog", "query-plan", "query-ask"],
 };
@@ -305,7 +318,12 @@ export async function teamRequest<T>(
   if (agent !== role("agent")) deny();
   const db = await getDb();
   try {
-    if (action.startsWith("team-")) return await manage(m, action, raw);
+    if (action.startsWith("team-")) {
+      if (action === "team-grant" && process.env.ONTOLOGY_READ_ONLY === "1") deny();
+      const result = await manage(m, action, raw);
+      if ((await member(m.subject, m.space)).revision !== m.revision) deny();
+      return result;
+    }
     if (action !== "list" && action !== "create" && (!id || !can(m.models, id))) deny();
     if (id && !["list", "create"].includes(action)) {
       const [visible] = await db
@@ -327,6 +345,7 @@ export async function teamRequest<T>(
               ? read || agent
               : m.roles.some((r) => permits[r]?.includes(action));
     if (!allowed) deny();
+    if (action === "export-draft" && !(elevated && role("export"))) deny();
     if(action.startsWith("wk-sync-")&&(!m.models.includes("*")||!m.sources.includes("*")))deny();
     if (
       !m.models.includes("*") &&
@@ -421,6 +440,15 @@ export async function teamRequest<T>(
       ].includes(action)
     )
       throw new TeamError(409, "维护期间仅开放读取");
+    // Lease-driven work must commit its claim before I/O. Those paths check
+    // the grant inside each final checkpoint transaction instead.
+    const transactional = ![
+      "list","get","sources","candidates","instance-page","download","export-draft","export-model",
+      "ai-step","job-step","wk-sync-step","wk-sync-status","ai-preview","ai-context","ai-history",
+      "ai-recheck","ai-result","ai-jobs","wk-documents","wk-chunks","wk-preview","base-page",
+      "extract-preview","source-probe","auto-databases","query-catalog","query-ask","query-plan",
+      "query-execute","query-cancel","metric-preview",
+    ].includes(action);
     const result = await permissions.run(m, () =>
       runWithBusabaseContext(
         {
@@ -432,13 +460,24 @@ export async function teamRequest<T>(
         },
         async () => {
           await assertCurrent();
+          if (transactional) {
+            // Seed is cached per space. Never cache a root created inside a
+            // user transaction that can still be rolled back.
+            await ensureReady();
+            return db.transaction(async (tx) => runWithSearchDatabase(tx, async () => {
+              const value = await work();
+              await lockCurrentGrant(tx as unknown as DbInstance);
+              await auditTeam(m, action, id, "allow", {revision:m.revision});
+              return value;
+            }));
+          }
           const value = await work();
           await assertCurrent();
           return value;
         },
       ),
     );
-    await auditTeam(m, action, id, "allow", { revision: m.revision });
+    if (!transactional) await auditTeam(m, action, id, "allow", { revision: m.revision });
     return result;
   } catch (e) {
     await auditTeam(m, action, id, "deny", { revision: m.revision });

@@ -411,8 +411,21 @@ export function executeIntent(m: Model, rows: Row[], q: Intent): Result {
     direct(r)
       .map((e) => byId.get(e.to.id))
       .filter((x): x is Row => !!x);
-  const owner = (field: string) =>
-    m.concepts.find((c) => propsOf(m, c).some((p) => p.id === field) && !c.abstract);
+  // Several concrete concepts can inherit the same field. Resolve against
+  // the metric grain first and reject ambiguous related dimensions.
+  const grainFields = new Set(propsOf(m, grain).map((p) => p.id));
+  const owners = new Map<string,typeof grain>();
+  const owner = (field: string) => {
+    if (grainFields.has(field)) return grain;
+    if (owners.has(field)) return owners.get(field);
+    const candidates = m.concepts.filter((c) =>
+      !c.abstract && propsOf(m, c).some((p) => p.id === field) &&
+      m.relations.some((r) => r.from === grain.id && r.to === c.id && !r.many),
+    );
+    if (candidates.length !== 1) return undefined;
+    owners.set(field,candidates[0]);
+    return candidates[0];
+  };
   const targets = (r: Row, field: string) =>
     r.concept === owner(field)?.id ? [r] : related(r).filter((x) => x.concept === owner(field)?.id);
   for (const field of [...q.filters.map((f) => f.field), ...(q.group ? [q.group] : [])]) {

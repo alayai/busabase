@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import type { BlockChange } from "busabase-core/ontology/wk-delta";
+import type { Impact } from "busabase-core/ontology/wk-impact";
 import { request } from "./client";
 import type { VerifiedWindow } from "./weknora-browser";
 
@@ -34,6 +35,8 @@ export function KnowledgeSync({
   id,
   source,
   remaining,
+  revision,
+  reload,
   accept,
   explain,
   perform,
@@ -41,12 +44,14 @@ export function KnowledgeSync({
   id: string;
   source: string;
   remaining: number;
+  revision: number;
+  reload: (message?: string) => Promise<void>;
   accept: (v: VerifiedWindow[]) => void;
   explain: (error: unknown) => string;
   perform: (work: () => Promise<void>) => Promise<void>;
 }) {
   const [task, set] = useState<Task | null>();
-  const [refresh, update] = useState(0);
+  const [poll, update] = useState<{ job?: string }>({});
   const [error, warn] = useState("");
   const [picked, choose] = useState<BlockChange[]>([]);
   const [page, turn] = useState(0);
@@ -70,12 +75,12 @@ export function KnowledgeSync({
         if (!ac.signal.aborted) warn(explain(e));
       }
     }
-    void read();
+    void read(poll.job);
     return () => {
       ac.abort();
       clearTimeout(timer);
     };
-  }, [id, source, refresh, explain]);
+  }, [id, source, poll, explain]);
   async function act(action: string) {
     wait(true);
     try {
@@ -88,7 +93,7 @@ export function KnowledgeSync({
       choose([]);
       turn(0);
       set(result);
-      update((n) => n + 1);
+      update(result.state === "queued" ? { job: result.id } : {});
     } catch (e) {
       warn(explain(e));
     } finally {
@@ -138,7 +143,7 @@ export function KnowledgeSync({
           </button>
         )}
         {error && (
-          <button type="button" onClick={() => update((n) => n + 1)}>
+          <button type="button" onClick={() => update({})}>
             刷新任务
           </button>
         )}
@@ -151,6 +156,16 @@ export function KnowledgeSync({
               .map(([k, v]) => v + " " + task.counts?.[k])
               .join(" · ")}
           </p>
+          <ImpactReview
+            key={task.id + revision}
+            id={id}
+            job={task.id}
+            source={source}
+            revision={revision}
+            reload={reload}
+            perform={perform}
+            explain={explain}
+          />
           {changes.slice(page * 10, page * 10 + 10).map((c) => (
             <label key={JSON.stringify([c.document, c.chunk])} className="on-check">
               <input
@@ -210,5 +225,148 @@ export function KnowledgeSync({
         </>
       )}
     </details>
+  );
+}
+
+type Preview = {
+  options: { key: string; document: string; chunk: string; start: number; revision: number }[];
+  key?: string;
+  pinned?: string;
+  rows?: (Impact & { excerpt?: string })[];
+};
+const states = {
+  review: "可采纳",
+  locked: "已锁定",
+  ignored: "已忽略",
+  manual: "人工修改",
+  ambiguous: "需人工核实",
+  unavailable: "原文停用或移除",
+  missing: "模型项已移除",
+  unchanged: "与草稿一致",
+};
+function ImpactReview({
+  id,
+  job,
+  source,
+  revision,
+  reload,
+  perform,
+  explain,
+}: Pick<
+  Parameters<typeof KnowledgeSync>[0],
+  "id" | "source" | "revision" | "reload" | "perform" | "explain"
+> & { job: string }) {
+  const [preview, set] = useState<Preview>();
+  const [selected, select] = useState<string[]>([]);
+  const [choice, choose] = useState<{ key?: string }>({});
+  const [error, warn] = useState("");
+  useEffect(() => {
+    const ac = new AbortController();
+    warn("");
+    set(undefined);
+    select([]);
+    request<Preview>("wk-sync-impact", { id, job, source, revision, key: choice.key }, ac.signal)
+      .then((r) => {
+        if (!ac.signal.aborted) set(r);
+      })
+      .catch((e) => {
+        if (!ac.signal.aborted) warn(explain(e));
+      });
+    return () => ac.abort();
+  }, [id, job, source, revision, choice, explain]);
+  if (error)
+    return (
+      <p role="alert">
+        {error}{" "}
+        <button type="button" onClick={() => choose({})}>
+          重查影响
+        </button>
+      </p>
+    );
+  if (!preview) return <p role="status">正在核对已采纳的文档依据…</p>;
+  if (!preview.options.length) return <p>已采纳的文档依据没有待核对的变化。</p>;
+  return (
+    <section aria-label="受影响的模型项">
+      <h4>受影响的模型项</h4>
+      <p>本地规则根据已采纳的文档依据生成建议。请核对原文，勾选需要写入草稿的字段。</p>
+      <select
+        aria-label="变更依据"
+        value={preview.key}
+        onChange={(e) => choose({ key: e.target.value })}
+      >
+        {preview.options.map((o) => (
+          <option key={o.key} value={o.key}>
+            草稿 {o.revision} · {o.document} · {o.chunk} · 起点 {o.start}
+          </option>
+        ))}
+      </select>
+      {!preview.rows?.length ? (
+        <p>没有能够定位到已采纳字段的规则，请重新核对原文。</p>
+      ) : (
+        <div style={{ overflowX: "auto" }}>
+          <table style={{ width: "100%", overflowWrap: "anywhere" }}>
+            <thead>
+              <tr>
+                {["字段与原文", "上次采纳", "当前草稿", "建议值", "状态"].map((t) => (
+                  <th key={t}>{t}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {preview.rows.map((r) => (
+                <tr key={r.path}>
+                  <td>
+                    <label className="on-check">
+                      <input
+                        type="checkbox"
+                        disabled={r.state !== "review"}
+                        checked={selected.includes(r.path)}
+                        onChange={(e) =>
+                          select(
+                            e.target.checked
+                              ? [...selected, r.path]
+                              : selected.filter((p) => p !== r.path),
+                          )
+                        }
+                      />
+                      {r.label} · {r.field}
+                    </label>
+                    {r.proof && (
+                      <small>
+                        {r.excerpt}（{r.proof.start}–{r.proof.end}）
+                      </small>
+                    )}
+                  </td>
+                  <td>{r.prior}</td>
+                  <td>{r.current}</td>
+                  <td>{r.proposed}</td>
+                  <td>{states[r.state]}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <button
+        type="button"
+        disabled={!selected.length}
+        onClick={() =>
+          perform(async () => {
+            await request("wk-sync-apply", {
+              id,
+              source,
+              job,
+              revision,
+              key: preview.key,
+              pinned: preview.pinned,
+              selected,
+            });
+            await reload("已采纳 " + selected.length + " 项文档变更至草稿，请检查并提交审阅。");
+          })
+        }
+      >
+        采纳文档变更（{selected.length}）
+      </button>
+    </section>
   );
 }

@@ -1,6 +1,6 @@
 import "server-only";
 import { createHash } from "node:crypto";
-import { and, desc, eq, isNull } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { storage } from "openlib/storage";
 import { z } from "zod";
 import { getContextSpaceId, resolveActorId } from "../../context";
@@ -29,6 +29,7 @@ import {
   createUpdateChangeRequest,
 } from "../base/logic/record-ops";
 import { integrate } from "./integrations";
+import { stripped } from "./discovery";
 import { instancePage, visibleModel, workbenchRows } from "./instance-page";
 import { assertOwnership, digest, fail, bindings, inspectDraft, inspectSummary, receipt } from "./merge";
 import {
@@ -41,8 +42,8 @@ import {
   validate,
 } from "./model";
 import { queryActions, queryRequest } from "./query-service";
-import { ontAssets, ontChecks, ontEvents, ontModels, ontVersions } from "./schema";
-import { can, restrictRows, sourceAllowed, teamMode, teamScope } from "./team";
+import { ontAssets, ontChecks, ontEvents, ontJobs, ontModels, ontVersions } from "./schema";
+import { can, restrictRows, sourceAllowed, TeamError, teamMode, teamScope } from "./team";
 export const input = z
   .object({
     action: z.enum([
@@ -64,6 +65,7 @@ export const input = z
       "delete",
       "file",
       "download",
+      "export-draft",
       "reconcile",
     ]),
     id: z.string().default(""),
@@ -89,6 +91,14 @@ export const input = z
   })
   .strict();
 const who = () => resolveActorId(CURRENT_USER_ID);
+function visibleAttachments(body: Model): Model {
+  return body.attachments ? {...body, attachments: body.attachments.filter(a => sourceAllowed(a.id))} : body;
+}
+function requireAttachmentAccess(body: Model | undefined) {
+  if (body?.attachments?.some(a => !sourceAllowed(a.id))) {
+    throw new TeamError(403, "附件授权不足，无法变更或审阅整个版本");
+  }
+}
 async function catalog(): Promise<Source[]> {
   return (await listBases()).map((b) => ({
     id: b.id,
@@ -264,13 +274,38 @@ export async function handle(raw: unknown, signal?: AbortSignal): Promise<unknow
   const { model, node } = item;
   await assertNodePermission(
     q.id,
-    teamMode() && ["get", "instance-page", "download", "export-model"].includes(header.action) ? "read" : "write",
+    teamMode() && ["get", "instance-page", "download", "export-model","export-draft"].includes(header.action) ? "read" : "write",
   );
-  if (q.action === "integration") return integrate(db, model, actor, raw, signal);
+  if (q.action === "integration") {
+    // Queue writes and archive serialize on the same model. A request which
+    // began before archive cannot create or requeue work after its cancellation.
+    if (["ai-queue","extract-run","wk-sync-start","ai-retry","job-retry","wk-sync-retry"].includes(header.action)) {
+      return db.transaction(async tx => {
+        const [fresh] = await tx.select({id:ontModels.id}).from(ontModels)
+          .where(and(scope,eq(ontModels.revision,model.revision))).for("share");
+        if(!fresh) fail("任务所属本体已变化，请刷新");
+        return integrate(tx as unknown as DbInstance, model, actor, raw, signal);
+      });
+    }
+    return integrate(db, model, actor, raw, signal);
+  }
   if(q.action==="instance-page")return instancePage(db,q);
   const current = () => {
     if (q.revision !== model.revision) fail("草稿已更新，请刷新后比较。未覆盖其他修改。");
   };
+  if (q.action === "export-draft") {
+    const account = teamScope();
+    if (teamMode() && (!account?.roles.includes("export") ||
+        !account.roles.some(r => r === "modeler" || r === "reviewer"))) throw new TeamError();
+    const body = q.draft ?? model.draft;
+    return {data: JSON.stringify(stripped(body), null, 2)};
+  }
+  if (["save","provision","submit","publish","restore","check","unarchive"].includes(q.action)) {
+    requireAttachmentAccess(model.draft);
+    requireAttachmentAccess(q.draft);
+    if (["submit","publish","unarchive"].includes(q.action) && model.active)
+      requireAttachmentAccess((await versions(db,q.id)).find(v=>v.version===model.active)?.body);
+  }
   if (q.action === "get") {
     const history = await versions(db, q.id);
     const [pending] = model.pending
@@ -368,14 +403,15 @@ export async function handle(raw: unknown, signal?: AbortSignal): Promise<unknow
       .orderBy(desc(requests.createdAt))
       .limit(6);
     return {
-      model,
+      model: {...model, draft:visibleAttachments(model.draft)},
       name: node.name,
-      history,
+      history: history.map(v=>({...v, body:visibleAttachments(v.body)})),
       pending,
       sources: account && !account.models.includes("*") ? [] : await catalog(),
       live,
       assets: assets.filter((a) => sourceAllowed(a.id)),
-      checks,
+      checks: account && !account.sources.includes("*")
+        ? checks.map(c=>({...c,issues:c.issues.filter(i=>i.at!=="attachments")})) : checks,
       events,
       decisions,
       draftDigest: digest(model.draft),
@@ -562,6 +598,13 @@ export async function handle(raw: unknown, signal?: AbortSignal): Promise<unknow
         .where(and(scope, isNull(ontModels.pending), eq(ontModels.revision, model.revision)))
         .returning();
       if (!m) fail("版本冲突");
+      if (q.action === "archive") {
+        await tx.update(ontJobs)
+          .set({state:"cancelled", lease:null, until:null, updatedAt:new Date(),
+            input:sql`${ontJobs.input}-'sealed'`})
+          .where(and(eq(ontJobs.space,space),eq(ontJobs.modelId,q.id),
+            inArray(ontJobs.state,["queued","running","failed"])));
+      }
       await tx
         .update(nodes)
         .set({ archivedAt: q.action === "archive" ? new Date() : null })
@@ -647,6 +690,7 @@ export async function handle(raw: unknown, signal?: AbortSignal): Promise<unknow
         ? restore?.body
         : q.draft;
   if (!draft) fail("缺少草稿或版本");
+  requireAttachmentAccess(draft);
   const [saved] = await db
     .update(ontModels)
     .set({

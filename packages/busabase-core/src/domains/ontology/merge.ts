@@ -240,17 +240,19 @@ export async function enforceBindings(db: DbInstance, baseId: string | null) {
     .where(eq(ontModels.space, space));
   for (const { body,id } of list) {
     const subject = body.concepts.find((c) => c.base === baseId);
-    if (!subject?.strict) continue;
-    const { issues } = await inspectSummary(db,id,body,false);
+    if (!subject) continue;
     const affected = new Set([
-      subject.id,
+      ...(subject.strict ? [subject.id] : []),
       ...body.relations
         .filter(
           (r) => r.to === subject.id && body.concepts.some((c) => c.id === r.from && c.strict),
         )
         .map((r) => r.from),
     ]);
-    const issue = issues.find((i) => affected.has(i.at));
+    if (!affected.size) continue;
+    const { issues } = await inspectSummary(db,id,body,false);
+    const issue = issues.find((i) => affected.has(i.at) ||
+      (i.at === subject.id && i.code === "BINDING_DRIFT"));
     if (issue)
       throw new ORPCError("CONFLICT", {
         message: "本体强约束 · " + issue.message,

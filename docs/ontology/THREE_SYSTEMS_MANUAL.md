@@ -20,6 +20,8 @@
 
 ## 1. 准备 Auto-Ontology 的测试库与令牌
 
+本机在 `D:\code\MyBase\auto-ontology` 执行 `.\restart.bat --check` 可以预检，不会停服务。当前 Docker 项目位于 `E:\code\MyDSH2\auto-ontology`，D 盘入口通过本机专用的 `.env.deployment.local` 指向该目录。确认输出为正确目录和 `newdb` 后，如需启动或重启可执行 `.\restart.bat`。其他机器按实际部署目录配置，不要复制本机的目录指向。
+
 1. 登录 [Auto-Ontology](http://localhost:3000)，打开 [Settings → Import / Export](http://localhost:3000/settings/import-export)。在 Export Model 里仅勾选一套获准用于试验的数据库，选择 Auto Ontology 原生格式并导出。若显示 No Databases Found，先在 Settings → Connections 配置测试数据源并完成采集，等目录中能看到表再导出。
 2. 记下数据库名称、一张有业务键的表、一列和一条关联关系（若有），后面用它们核对模型预览。仅第 3 节的服务端环境变量配置需要从 YAML 取 `data_layer.databases[0].id`。
 3. 打开 [Account → API Tokens](http://localhost:3000/account/api-tokens)，创建测试令牌。令牌所属用户需要读取编译状态的 `chat:use` 和导出模型的 `modelInterchange:export` 权限。New Ontology 连接公开网关 `http://127.0.0.1:3000`。
@@ -28,40 +30,21 @@
 
 已有可访问的 0.9.1 测试实例时，直接使用它的 Web 和 API 根地址。从零在这台 Windows 电脑上测试时，可用下面的独立 Compose 项目，保留原 WSL 部署及其数据。该配置面向同级目录 `WeKnora-main`，需要支持 `!override` 的 Docker Compose 2.24.4 或更高版本。
 
-在 PowerShell 执行下面的准备命令。首次创建的测试环境文件只用于这一套容器。
+本机需要 Docker Desktop 和 Node.js。先确认 18081 和 18082 上没有需要保留的其他服务，重启脚本会释放这两个端口。已有实例健康时可直接进行下方第 1 步。
 
 ```powershell
 Set-Location D:\code\MyBase\WeKnora-main
-$env:WK_TRIAL_ENV = '.env.weknora-trial'
-if (!(Test-Path -LiteralPath $env:WK_TRIAL_ENV)) {
-    Copy-Item -LiteralPath .env.example -Destination $env:WK_TRIAL_ENV
-}
-notepad .env.weknora-trial
-```
-
-首次部署时给 `DB_PASSWORD`、`NEO4J_PASSWORD` 和 `JWT_SECRET` 分别设置独立随机值。官方 v0.9.1 镜像的 `SYSTEM_AES_KEY` 要求恰好 32 个 ASCII 字符，可用 16 个随机字节转成 32 个十六进制字符。该镜像会将 64 个十六进制字符按 64 字节处理，导致模型密钥无法解密。已有部署请保留原密钥，变更前先迁移已加密的凭据。以下是要确定的非密钥项。
-
-```dotenv
-WEKNORA_VERSION=v0.9.1
-STORAGE_TYPE=local
-NEO4J_ENABLE=true
-NEO4J_URI=bolt://neo4j:7687
-```
-
-保存后在同一窗口执行。仅操作项目 `wk-ontology-trial`，Web 监听回环端口 18081，API 监听 18082，数据库和图数据库通过容器网络通信。
-
-```powershell
-$wkCompose = @('-p','wk-ontology-trial','--env-file',$env:WK_TRIAL_ENV,
-    '-f','docker-compose.yml','-f','../new-ontology/docs/ontology/examples/weknora-trial.compose.yml',
-    '--profile','neo4j')
-docker compose @wkCompose config --quiet
-if ($LASTEXITCODE -ne 0) { throw '请先修正 Compose 配置' }
-docker compose @wkCompose up -d --pull always frontend neo4j
+.\restart.bat --no-pause
+if ($LASTEXITCODE -ne 0) { throw '请先修正启动检查报告的问题' }
+$wkCompose = @('-p','wk-ontology-trial','--env-file','.env.weknora-trial',
+    '-f','docker-compose.yml','-f','docker-compose.windows.yml','--profile','neo4j')
 docker compose @wkCompose ps -a
 curl.exe --noproxy "*" -fsS http://127.0.0.1:18082/health
 ```
 
-等待 API 健康检查成功。如超时，先看 `docker compose @wkCompose logs --tail 60 app docreader postgres`。首次拉镜像、加载模型和建立索引需要分别等待。测试结束可在同一窗口执行 `docker compose @wkCompose stop`，下次用同一份配置启动。
+首次部署由脚本生成 `.env.weknora-trial` 和独立随机密钥。官方 v0.9.1 镜像的 `SYSTEM_AES_KEY` 需要 32 个 ASCII 字符。保留原文件和密钥，恢复数据卷前先恢复它们。发现未加密的历史凭据时应先加密迁移、轮换并撤销旧凭据。不要将密钥或完整 Compose 配置附在问题报告中。
+
+脚本通过 `docker-compose.windows.yml` 加载日志过滤器并启动本机检索转发。Web 和 API 分别监听回环端口 18081、18082。首次拉镜像、加载模型和建立索引需要分别等待。如 API 超时，可用 `docker compose @wkCompose logs --tail 60 app` 检查状态。测试结束可执行 `docker compose @wkCompose stop`，下次仍通过 `restart.bat` 启动。
 
 1. 打开 [独立 WeKnora 测试实例](http://127.0.0.1:18081)，按引导使用测试账号，配置可访问的嵌入模型，测试图检索时还需配置图抽取所需的聊天模型。在该空间新建文档知识库“质检联调”。
 2. 新建一个 UTF-8 文件 `质检联调.txt`，粘贴下面四句，上传到该知识库。等解析和索引完成，打开分块，确认四句原文可读。需要验证图召回时，在知识库开启知识图谱，再处理该文档并等待图谱建成。
