@@ -1,0 +1,175 @@
+{
+  "build": "7k7egrvnbvbbHNYH09XgK",
+  "started": "2026-12-16T05:58:30.624Z",
+  "services": {
+    "weknora": "fixture",
+    "autoCatalog": "fixture",
+    "autoProbe": "skipped",
+    "ollama": "qwen2.5:3b",
+    "postgres": "ontology_m11_qa",
+    "rustfs": "ontology-m11-qa"
+  },
+  "checks": [
+    {
+      "name": "分页同步、检查点重试、漂移重扫、重复与删除停用检测，数据库不保存正文",
+      "checkpoint": 16,
+      "unchanged": 12,
+      "delta": {
+        "added": 0,
+        "removed": 1,
+        "updated": 1,
+        "disabled": 1,
+        "unchanged": 9
+      }
+    },
+    {
+      "name": "目录契约与授权拒绝",
+      "pages": [
+        10,
+        2
+      ],
+      "batch": 2,
+      "invalid": [
+        "tenant",
+        "kb",
+        "disabled",
+        "document",
+        "chunk",
+        "revision",
+        "revoked"
+      ]
+    },
+    {
+      "name": "Edge 授权知识库同步",
+      "documents": 12,
+      "blocks": 12,
+      "checkpoint": 16
+    },
+    {
+      "name": "Edge 对象、属性与关系逐项关联目录和原句",
+      "mapped": 4,
+      "relationColumns": 2
+    },
+    {
+      "name": "模拟原文修订变更被识别，恢复原修订继续测试"
+    },
+    {
+      "name": "Edge 搜索、勾选、合并目录与原文、本机推理、双来源重验和采纳",
+      "namespace": "mba615f3c",
+      "objects": [
+        "物料",
+        "质量问题"
+      ],
+      "relation": "涉及",
+      "source": "auto",
+      "model": "qwen2.5:3b",
+      "catalogDigest": "1d8b843ef4609e60e9f27fbf134ac519f310949db52e42f4e9c25d5ceb835932",
+      "documentDigest": "d2ed24648e3a669d9c6815ae8ed86c8062060195926ff9c39889ffe71b66e27c"
+    },
+    {
+      "name": "Edge 自动映射仅修改编辑区，校验已匹配的表和业务键"
+    },
+    {
+      "name": "采纳后按来源检查目录与原文，变化及不可用状态分开呈现"
+    },
+    {
+      "name": "Edge 退回、失效审批、再提交、发布版本和采纳记录关联",
+      "actorRecorded": true,
+      "version": 1
+    },
+    {
+      "name": "签名计划与执行回执一致，原文范围已核对",
+      "format": "ontology.read.v1",
+      "steps": [
+        "root",
+        "relations",
+        "evidence"
+      ],
+      "receipt": {
+        "format": "ontology.read.v1",
+        "engine": "model",
+        "status": "answered",
+        "matched": 0,
+        "returned": 0,
+        "paths": 0,
+        "citations": 1,
+        "groups": 0,
+        "truncated": false
+      },
+      "compiledHash": "44178ec924df102da0a199eab9ad4ba8d0f199a9635306ef52eb2eba713027e3"
+    },
+    {
+      "name": "M12 approved claim and live evidence range rechecked",
+      "revision": "1",
+      "start": 38,
+      "end": 49,
+      "scope": "result"
+    },
+    {
+      "name": "模拟远端文档停用和修订后均不再引用旧证据"
+    },
+    {
+      "name": "Edge 连续同步后保留待审变更、原文定位、目录和修订重验、单字段采纳及防重放",
+      "path": "dc8550338ea06f1ae2ab6c218/many",
+      "active": 1,
+      "revision": 6,
+      "before": "是",
+      "after": "否"
+    },
+    {
+      "name": "独立发布步骤、文档勾选抽取、批准前后及撤权、中文计划与引用",
+      "version": 1,
+      "revision": 3,
+      "question": "M01 的文档证据",
+      "planHash": "fde254c72be9db72a3bba0bee83e1dd0a403bb970d877be07098c67cb30be935",
+      "engine": "model",
+      "citations": 1,
+      "negativeCitations": 0,
+      "edge": "159.0.4402.55"
+    },
+    {
+      "name": "PostgreSQL 参数化筛选、别名、分组和本体计算逐项对照",
+      "checks": {
+        "采购合计": 200,
+        "平均金额": 100,
+        "行数": 2,
+        "大额合计": 120,
+        "大额占比": 0.5
+      },
+      "groups": 2
+    },
+    {
+      "name": "Edge 连续追问分组和筛选复用已验签的范围",
+      "sum": 200,
+      "groups": 2,
+      "filtered": 80
+    },
+    {
+      "name": "Edge 授权词表和本机 Ollama 解析、独立执行、跨指标澄清与拒绝写入",
+      "question": "采购明细一共花了多少钱？",
+      "parser": "qwen2.5:3b",
+      "modelCalls": 1,
+      "engine": "postgres",
+      "value": 200
+    },
+    {
+      "name": "采购明细复合键、跨文档冲突、无修订号更新、重复行拒绝、聚合和 Edge 新旧版本对照",
+      "keys": [
+        "订单号",
+        "行号"
+      ],
+      "documents": 2,
+      "metric": "采购总额",
+      "value": 200,
+      "engine": "postgres",
+      "versions": [
+        1,
+        2
+      ]
+    },
+    {
+      "name": "completed"
+    }
+  ],
+  "finished": "2026-12-16T05:59:33.067Z"
+}

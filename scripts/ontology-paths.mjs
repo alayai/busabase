@@ -70,6 +70,7 @@ try {
   const source = baseline.sources.find((s) => s.id === contract.base);
   await page.goto(host + "/dashboard/local/base/" + source.slug);
   const cell = page.locator('[data-grid-cell="' + c2.id + '::contractno"]');
+  await cell.waitFor({state:"visible",timeout:45000});
   await cell.dblclick();
   const field = cell.getByRole("textbox");
   await field.fill("C1");

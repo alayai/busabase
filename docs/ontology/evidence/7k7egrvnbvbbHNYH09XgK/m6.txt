@@ -1,0 +1,10 @@
+﻿PASS T30/T31 PO1+PO2=150000 minor (not 250000), 3 line proofs, 12/01 excluded, mixed currencies clarify, 1/2 + 1/1 pooled to 2/3, empty unknown
+PASS M12-03 compiled steps, parameters, signed engine, immutable execution request and matching audit receipt
+PASS M12-09 signed follow-up preserved year, root and metric, rejected wrong signature and model
+PASS T32/T35 signed plan replay, tampering, expiry, cancellation, six MCP tools, denial audit and scoped Web parity
+PASS Edge plan, answer, source recheck, certification, draft preview, mobile width
+PASS 50 questions round 1 50/50, 5182ms, local parser, zero model calls
+PASS 50 questions round 2 50/50, 4764ms, local parser, zero model calls
+PASS 50 questions round 3 50/50, 5334ms, local parser, zero model calls
+PASS M12-09 old data watermark and old publication cannot be reused
+PASS T32/T33/T34 source removal, missing proof, liability refused, old record head + version rejected, removed edge no longer derives, same-value orders counted, certification reset

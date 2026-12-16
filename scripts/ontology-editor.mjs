@@ -169,7 +169,7 @@ try {
   await wait("S01");
   assert.equal((await api("list")).sources.length, sources.length);
   const [base] = await Promise.all([ctx.waitForEvent("page"), p.getByText("原表 ↗").click()]);
-  await wait("S01", base);
+  await base.getByText("S01",{exact:true}).first().waitFor({timeout:45000});
   await snap("native-base", base);
   await base.close();
   console.log("PASS existing Base import, read-only mapping preview, original table");

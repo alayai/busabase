@@ -7,7 +7,8 @@ import {
   type Proposal,
 } from "../src/domains/ontology/discovery";
 import { impactPlan, type ImpactSource } from "../src/domains/ontology/wk-impact";
-import { canonical, type Model } from "../src/domains/ontology/model";
+import { canonical, measure, validate, type Model } from "../src/domains/ontology/model";
+import { completeText, sliceEvidence } from "../src/domains/ontology/ai-evidence";
 
 const change = {
   document: "doc",
@@ -142,4 +143,61 @@ it("reports missing model items and disabled or removed sources without deletion
   expect(rows.find((x) => x.id === "link")?.state).toBe("missing");
   expect(rows.find((x) => x.id === "amount")?.state).toBe("unavailable");
   expect(changes.size).toBe(0);
+});
+
+it("never offers a threshold cut off before 万元 or a clause missing a negation", () => {
+  const { draft, origin } = setup();
+  const preview = (content: string, start = 0) => {
+    const part = sliceEvidence(content, start);
+    const evidence = { ...ref, start, end: start + part.text.length };
+    origin.report.ai!.documents![0] = evidence;
+    return impactPlan(draft, origin, change, "wk", { ...part, evidence });
+  };
+  const amount = "大额采购仅统计金额超过20";
+  const content = "甲".repeat(1599 - amount.length) + "。" + amount + "万元。";
+  expect(preview(content).changes.size).toBe(0);
+  expect(completeText({ ...sliceEvidence(content, 0), evidence: ref })).not.toContain("超过20");
+  expect(preview(content, 1600 - amount.length).changes.has("total/filters")).toBe(true);
+  const partial = preview("并非采购单金额必填。采购单可以关联多个供应商。", 2);
+  expect([...partial.changes.keys()]).toEqual(["link/many"]);
+  expect(preview("采购单金额必填").changes.has("amount/required")).toBe(true);
+});
+
+it("filters integer minor units before scaling and excludes a 5000 yuan order", () => {
+  const { draft, plan } = setup();
+  draft.measures![0].scale = 2;
+  const r = plan("大额采购仅统计金额超过20万元。");
+  r.changes.get("total/filters")!();
+  const d = r.model.measures![0];
+  expect(d.filters![0].value).toBe("20000000");
+  expect(validate(r.model).filter((e) => e.code === "METRIC_DEPENDENCY")).toEqual([]);
+  expect(
+    measure(
+      d,
+      [500000, 20000000, 20000001].map((amount) => ({
+        concept: "order",
+        id: String(amount),
+        head: "h",
+        values: { amount },
+      })),
+    ),
+  ).toBe(200000.01);
+  for (const amount of ["20", "0.001元", "2吨", "999999999999亿元"])
+    expect(plan("大额采购仅统计金额超过" + amount + "。").changes.size).toBe(0);
+  draft.concepts[0].props[1].unit = "分";
+  expect(plan("大额采购仅统计金额超过5.12元。").rows[0].proposed).toContain('"512"');
+  draft.measures![0].currency = "USD";
+  expect(plan("大额采购仅统计金额超过20万元。").changes.size).toBe(0);
+});
+
+it("does not lowercase engineering units or aliases", () => {
+  for (const unit of ["MW", "mW", "MPa", "mPa", "MB", "Mb"]) {
+    const { plan } = setup();
+    const r = plan("采购单金额单位为" + unit + "。采购单简称PoForm。");
+    r.changes.get("amount/unit")!();
+    r.changes.get("order/aliases")!();
+    expect(r.model.concepts[0].props[1].unit).toBe(unit);
+    expect(r.model.concepts[0].aliases).toBe("PoForm");
+  }
+  expect(setup().plan("采购单金额单位为MW。采购单金额单位为mW。").changes.size).toBe(0);
 });

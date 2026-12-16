@@ -8,18 +8,50 @@ import type {
 import { polarity } from "./knowledge";
 import { normalize } from "./model";
 
-type Window = { text: string; evidence: ModelEvidence };
-type Sentence = { match: EvidenceMatch; text: string; signature: string };
+export type EvidenceWindow = {
+  text: string;
+  evidence: ModelEvidence;
+  partialStart?: boolean;
+  partialEnd?: boolean;
+};
+const boundary = /[。！？!?；;\r\n]/u;
+// Keep the exact text and offsets for display. Never infer a rule from
+// half a sentence (including a missing negation or an amount suffix).
+export function sliceEvidence(content: string, start: number) {
+  const text = content.slice(start, start + 1600);
+  const end = start + text.length;
+  return {
+    text,
+    partialStart: start > 0 && !boundary.test(content[start - 1]),
+    partialEnd:
+      end < content.length &&
+      !boundary.test(content[end - 1]) &&
+      !/[。；;\r\n]/u.test(content[end]),
+  };
+}
+export function completeText(window: EvidenceWindow) {
+  let text = window.text;
+  if (window.partialStart) text = text.replace(/^[^。！？!?；;\r\n]*/u, "");
+  if (window.partialEnd) text = text.replace(/[^。！？!?；;\r\n]+$/u, "");
+  return text;
+}
+type Sentence = { match: EvidenceMatch; text: string; original: string; signature: string };
 export function references(ai: Generation) {
   return ai.documents ?? (ai.evidence ? [ai.evidence] : []);
 }
 
 // Preserve UTF-16 offsets from the verified source. Do not store excerpts or
 // treat a model-generated explanation as a quotation.
-export function sentences(contexts: Window[]) {
+export function sentences(contexts: EvidenceWindow[]) {
   const result: Sentence[] = [];
   for (const [index, window] of contexts.entries()) {
     for (const found of window.text.matchAll(/[^。！？!?；;\r\n]+[。！？!?；;]?/gu)) {
+      if (found.index === 0 && window.partialStart) continue;
+      if (
+        found.index + found[0].length === window.text.length &&
+        (window.partialEnd ?? (window.evidence.truncated && !boundary.test(found[0].slice(-1))))
+      )
+        continue;
       const text = normalize(found[0]);
       if (
         !text ||
@@ -38,6 +70,7 @@ export function sentences(contexts: Window[]) {
       );
       result.push({
         text,
+        original: found[0],
         signature,
         match: { index, start, end: start + found[0].length, polarity: kind },
       });
@@ -83,7 +116,7 @@ function findConflict(hits: Sentence[], kind: string, owner: string) {
 }
 
 // Lexical matches are navigation aids only. They never create ontology facts.
-export function buildBasis(report: Proposal, contexts: Window[]): SuggestionBasis[] {
+export function buildBasis(report: Proposal, contexts: EvidenceWindow[]): SuggestionBasis[] {
   const lines = sentences(contexts);
   const result: SuggestionBasis[] = [];
   const m = report.model;

@@ -100,6 +100,8 @@ export function executeMetric(db: DbInstance, m: Model, plan: Binding, q: Intent
   const stop = (why: string) => ({ answer: refuse(why, "clarify"), scope });
   return db.transaction(
     async (tx) => {
+      await tx.execute(sql`set local statement_timeout = '5s'`);
+      await tx.execute(sql`set local lock_timeout = '1s'`);
       const [all] = await tx.select(expr).from(records).innerJoin(commits, join).where(where);
       if (all.mixed) return stop("存在混币或缺失币种，请限定单一币种");
       const groups: NonNullable<Result["answer"]["groups"]> = [];

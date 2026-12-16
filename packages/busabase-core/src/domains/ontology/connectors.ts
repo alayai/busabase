@@ -333,6 +333,9 @@ export async function readSegment(
     };
   }
   if (c.kind !== "weknora") return unavailable("BAD_SOURCE");
+  return readWkSegment(c, locator);
+}
+async function readWkSegment(c: We, locator: { document: string; chunk: string }): Promise<Segment> {
   await checkWkDocument(c,locator.document);
   const data = chunk.safeParse((await wk(c, "/chunks/by-id/" + enc(locator.chunk))).data);
   if (!data.success) return unavailable("BAD_CONTRACT");
@@ -355,6 +358,34 @@ export async function readSegment(
     revision: String(x.content_revision ?? 0),
   };
 }
+// Probe with the proposed credential only. Do not replace the saved credential
+// if a required endpoint rejects it, or if the returned tenant/KB is different.
+export async function verifyKnowledgeAccess(c: We) {
+  await probeKnowledge(c);
+  // A disabled first page is common during re-indexing. This is an
+  // interactive probe, so bound the work instead of scanning the whole KB.
+  const deadline = Date.now() + 15000;
+  let pages = 12;
+  const available = () => pages-- > 0 && Date.now() < deadline;
+  for (let page = 1; available(); page++) {
+    const docs = await browseWk(c, page, "");
+    for (const doc of docs.items) {
+      if (!doc.ready) continue;
+      for (let part = 1; available(); part++) {
+        const chunks = await browseWk(c, part, "", doc.id);
+        const chunk = chunks.items.find((item) => item.ready);
+        if (chunk) {
+          await readWkSegment(c, { document: doc.id, chunk: chunk.id });
+          return true;
+        }
+        if (!chunks.more) break;
+      }
+    }
+    if (!docs.more) break;
+  }
+  return false;
+}
+
 export async function probeKnowledge(c: We) {
   const data = z
     .object({

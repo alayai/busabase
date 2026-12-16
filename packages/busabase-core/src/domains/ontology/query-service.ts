@@ -14,13 +14,18 @@ import { assertNodePermission, assertNodeVisible } from "../../logic/node-acl";
 import { ensureReady } from "../../logic/seed";
 import { activeModel, visibleEvidence } from "./assertions";
 import { hash } from "./connectors";
+import {chat,localModel} from "./ai";
+import {interpret} from "./query-language";
+import {followUp} from "./follow-up";
 import { bindings, digest, fail, inspect } from "./merge";
 import {executeMetric,supportsMetric} from "./metrics-sql";
+import {compileReadPlan,readReceipt} from "./read-plan";
 import { canonical, modelSchema, type Row } from "./model";
 import {
   type Answer,
   type Citation,
   executeIntent,
+  directMetric,
   formula,
   glossary,
   intentSchema,
@@ -28,7 +33,7 @@ import {
   reference,
 } from "./query";
 import { ontModels, ontQueryRuns as runs, ontMetricTests as tests } from "./schema";
-import { lockCurrentGrant, policyRevision, teamScope } from "./team";
+import { assertCurrent, lockCurrentGrant, policyRevision, teamScope } from "./team";
 
 export const queryActions = z.enum([
   "query-plan",
@@ -45,6 +50,8 @@ const input = z
     id: z.string().min(1).max(150),
     question: z.string().trim().max(500).default(""),
     intent: intentSchema.optional(),
+    assist:z.literal(true).optional(),
+    previous:z.strictObject({trace:z.string().uuid(),signature:z.string().length(64)}).optional(),
     trace: z.string().uuid().optional(),
     signature: z.string().length(64).optional(),
     expected: z.number().finite().optional(),
@@ -65,6 +72,11 @@ const sign = (r: typeof runs.$inferSelect) =>
         r.policy,
         r.actor,
         r.planHash,
+        r.stats.compiledHash,
+        r.stats.sqlMetric,
+        r.stats.parser,
+        r.stats.modelCalls,
+        r.stats.parent,
         r.watermark,
         r.expires.getTime(),
       ]),
@@ -77,6 +89,12 @@ export async function queryRequest(
   signal?: AbortSignal,
 ): Promise<unknown> {
   const q = input.parse(raw);
+  if(q.previous&&(q.action!=="query-plan"||surface!=="web"||q.intent||q.assist||!q.question))
+    fail("追问需要使用已执行的工作台查询，请重新提问");
+  if(q.assist&&(q.action!=="query-plan"||surface!=="web"||!localModel()))
+    fail("本机模型解析仅适用于已启用模型的工作台查询计划");
+  if(q.action==="query-execute"&&(q.question||q.intent||q.draft||q.expected!==undefined||q.revision!==undefined))
+    fail("执行时只接受原计划，请先重新规划");
   if (surface === "mcp" && !["query-ask", "query-catalog", "query-plan"].includes(q.action))
     fail("只读工具不支持此操作");
   await ensureReady();
@@ -95,6 +113,10 @@ export async function queryRequest(
   ]);
   const trace = q.trace ?? randomUUID();
   const owned = and(scope, eq(runs.id, trace), eq(runs.policy, policy));
+  const [previous]=q.previous?await db.select().from(runs).where(and(scope,eq(runs.policy,policy),eq(runs.id,q.previous.trace),
+    inArray(runs.state,["answered","partial"]),gt(runs.expires,new Date()))):[];
+  if(q.previous&&(!previous||sign(previous)!==q.previous.signature||hash(previous.plan)!==previous.planHash))
+    fail("上次查询已失效，请重新生成计划");
   if (q.action === "query-cancel") {
     const [cancelled] = await db
       .update(runs)
@@ -112,15 +134,17 @@ export async function queryRequest(
   )
     fail("计划不可用，请重新规划");
   const start = Date.now();
+  let resolvedSql=previous?.stats.sqlMetric===true;
   const check = async () => {
     signal?.throwIfAborted();
     await assertNodeVisible(modelId);
     return activeModel(db,modelId,undefined,m=>{
       if(executing)return existing?.stats.sqlMetric===true;
       if(q.action==="query-catalog")return true;
-      if(q.question && !m.measures?.some(d=>d.label===q.question))return false;
-      const parsed=parseIntent(m,[],q.question,q.intent??intentSchema.parse({}));
-      return !("status" in parsed) && supportsMetric(m,parsed);
+      if(q.assist||previous)return resolvedSql;
+      const intent=q.intent??intentSchema.parse({});
+      const parsed=q.question?directMetric(m,q.question,intent):parseIntent(m,[],"",intent);
+      return !!parsed && !("status" in parsed) && supportsMetric(m,parsed);
     });
   };
   try {
@@ -136,10 +160,10 @@ export async function queryRequest(
       if (inspected.issues.length) fail(inspected.issues[0].message);
       return executeIntent(q.draft, inspected.rows, q.intent).answer;
     }
-    const live = await check();
+    let live = await check();
     const { body, rows, version } = live;
-    const stamp = live.validation?.stamp??watermark(rows),
-      modelDigest = digest(body);
+    let stamp = live.validation?.stamp??watermark(rows);
+    const modelDigest = digest(body);
     if (q.action === "query-catalog") {
       const history = await db
         .select()
@@ -169,13 +193,49 @@ export async function queryRequest(
             };
           }) ?? [],
         paths: body.paths ?? [],
+        parserModel:surface==="web"?localModel():null,
         modelCalls: 0,
       };
     }
     let job = existing;
     if (!executing) {
-      const parsed = parseIntent(body, rows, q.question, q.intent ?? intentSchema.parse({}));
+      const base=q.intent??intentSchema.parse({});
+      if(previous&&(previous.version!==version||previous.watermark!==stamp))
+        fail("上次查询的版本或数据已变化，请重新提问");
+      const follow=previous?followUp(body,intentSchema.parse(previous.plan),q.question):undefined;
+      const model=q.assist?localModel():null;
+      const suggestion=model?await interpret(body,rows,q.question,base,async(instructions,content,format)=>{
+        await assertCurrent();
+        const limit=AbortSignal.timeout(30000);
+        return chat(model,instructions,content,format,signal?AbortSignal.any([limit,signal]):limit);
+      }):undefined;
+      const parsed=follow??suggestion?.parsed??parseIntent(body,rows,q.question,base);
+      if(previous&&!("status" in parsed)&&resolvedSql&&!supportsMetric(body,parsed)){
+        resolvedSql=false;
+        live=await check();
+        if(live.version!==version||digest(live.body)!==modelDigest)fail("上次查询已失效，请重新提问");
+        const refreshed=await activeModel(db,modelId,version,()=>true);
+        if(refreshed.validation?.stamp!==previous.watermark)fail("查询数据已变化，请重新提问");
+        stamp=watermark(live.rows);
+      }
+      const modelCalls=suggestion?.modelCalls??0;
+      const parser=previous?"follow-up":modelCalls?model:"rules";
+      if(modelCalls){
+        const current=await check();
+        if(current.version!==version||digest(current.body)!==modelDigest||watermark(current.rows)!==stamp)
+          fail("解析期间版本或数据发生变化，请重新提问");
+        if(!("status" in parsed)&&supportsMetric(body,parsed)){
+          resolvedSql=true;
+          live=await check();
+          if(live.version!==version||digest(live.body)!==modelDigest||!live.validation)
+            fail("指标映射已变化，请重新提问");
+          stamp=live.validation.stamp;
+        }
+      }
       if (!("status" in parsed)) {
+        if ((parsed.term&&(parsed.metric||parsed.root||parsed.target||parsed.path||parsed.evidence||parsed.filters.length||parsed.month||parsed.group||parsed.offset))||
+          (parsed.candidate&&!parsed.evidence)||(parsed.target&&(parsed.metric||!parsed.root)))
+          fail("查询参数组合不一致，请重新规划");
         const knownTerms = glossary(body);
         if (
           (parsed.metric && !body.measures?.some((d) => d.id === parsed.metric)) ||
@@ -190,6 +250,7 @@ export async function queryRequest(
           fail("查询引用已失效，请刷新并重新选择");
       }
       const blocked = "status" in parsed;
+      const compiled=blocked?undefined:compileReadPlan(body,rows,parsed,live.validation?"postgres":"model");
       const plan = blocked
         ? { blocked: parsed.status }
         : Object.fromEntries(Object.entries(parsed).filter(([, v]) => v !== undefined));
@@ -201,7 +262,7 @@ export async function queryRequest(
           version,
           policy,
           plan,
-          stats:{sqlMetric:!!live.validation},
+          stats:{sqlMetric:!!live.validation,compiledHash:compiled?hash([modelDigest,compiled]):null,parser,modelCalls,parent:previous?.id??null},
           planHash: hash(plan),
           watermark: stamp,
           state: blocked ? parsed.status : "planned",
@@ -215,7 +276,7 @@ export async function queryRequest(
         await lockCurrentGrant(conn);
         return savePlan(conn);
       }) : await savePlan(db);
-      if (blocked) return { ...parsed, trace: created.id, version };
+      if (blocked) return { ...parsed, trace: created.id, version,parser,modelCalls };
       job = created;
       if (q.action === "query-plan")
         return {
@@ -225,7 +286,9 @@ export async function queryRequest(
           expires: job.expires,
           plan,
           status: "planned",
+          parser,modelCalls,matched:suggestion?.matched,parent:previous?.id,
           engine:live.validation?"postgres":"model",
+          compiled,compiledHash:job.stats.compiledHash,
           planHash:job.planHash,
           watermark: stamp,
         };
@@ -233,6 +296,8 @@ export async function queryRequest(
     if (job.version !== version || job.watermark !== stamp || job.expires.getTime() <= Date.now())
       fail("计划已过期或版本、数据已变化，请重新规划");
     const intent = intentSchema.parse(job.plan);
+    const compiled=compileReadPlan(body,rows,intent,live.validation?"postgres":"model");
+    if(job.stats.compiledHash!==hash([modelDigest,compiled]))fail("已发布口径或执行计划发生变化，请重新规划");
     const metric = body.measures?.find((x) => x.id === intent.metric);
     if (q.action === "metric-certify") {
       await assertNodePermission(modelId, "write");
@@ -282,10 +347,10 @@ export async function queryRequest(
           answer.message += " · " + (latest?.passed === 1 ? "样例已认证" : "待认证");
       }
       if (intent.evidence && answer.status === "answered" && !teamScope()?.denied.length) {
-        const evidence = await visibleEvidence(db, modelId, 20, signal);
+        const all = !intent.metric && !intent.root && !intent.term;
+        const evidence = await visibleEvidence(db, modelId, 20, signal,{version,scope:all?undefined:result.scope,candidate:intent.candidate});
         const refs = new Map(rows.map((r) => [r.id, reference(body, r).label]));
         const citations: Citation[] = [];
-        const all = !intent.metric && !intent.root && !intent.term;
         for (const x of evidence.items) {
           const c = x.claim;
           if (
@@ -300,6 +365,7 @@ export async function queryRequest(
           if (!relation) continue;
           const e = x.evidence;
           citations.push({
+            source:x.source,revision:e.revision,assertion:x.assertion??undefined,
             candidate: x.id,
             claim: refs.get(c.subject) + " → " + relation.label + " → " + refs.get(c.object),
             document: e.document,
@@ -332,13 +398,16 @@ export async function queryRequest(
         answer.status = metric ? "partial" : "unanswerable";
         answer.message = "当前范围不开放原文";
       }
+      await assertCurrent();
       const latest = await check();
       if (latest.version !== version || (latest.validation?.stamp??watermark(latest.rows)) !== stamp)
         fail("查询期间版本或数据已变化，请重新规划");
+      const receipt=readReceipt(compiled,answer);
       const stats = {
+        compiledHash:job.stats.compiledHash,receipt,
         sqlMetric:!!plan,
         ms: Date.now() - start,
-        modelCalls: 0,
+        modelCalls:job.stats.modelCalls,parser:job.stats.parser,parent:job.stats.parent,
         modelCost: 0,
         records: answer.count ?? 0,
         evidenceIds: answer.citations?.map((c) => c.candidate) ?? [],
@@ -359,9 +428,10 @@ export async function queryRequest(
         planHash: job.planHash,
         elapsed: stats.ms,
         engine:plan?"postgres":"model",
+        compiledHash:job.stats.compiledHash,receipt,
         readAt: new Date().toISOString(),
         plan: intent,
-        modelCalls: 0,
+        modelCalls:stats.modelCalls,parser:stats.parser,
       };
     } catch (e) {
       await db

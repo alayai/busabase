@@ -397,11 +397,13 @@ export async function handle(raw: unknown, signal?: AbortSignal): Promise<unknow
       .from(ontEvents)
       .where(and(eq(ontEvents.modelId, q.id), eq(ontEvents.space, space)));
     const decisions = await db
-      .select({ status: requests.status, reason: requests.rejectedReason, cr: requests.id })
+      .select({ status: requests.status, reason: requests.rejectedReason, cr: requests.id,
+        actor:sql<string|null>`${requests.sourceMeta}->>'ontologyDecisionBy'`,
+        submittedBy:requests.submittedBy,updatedAt:requests.updatedAt })
       .from(requests)
-      .where(and(eq(requests.nodeId, q.id), eq(requests.spaceId, space)))
+      .where(and(eq(requests.nodeId, q.id), eq(requests.spaceId, space),sql`${requests.reviewPolicySnapshot}->>'ontology'='true'`))
       .orderBy(desc(requests.createdAt))
-      .limit(6);
+      .limit(50);
     return {
       model: {...model, draft:visibleAttachments(model.draft)},
       name: node.name,
@@ -567,7 +569,9 @@ export async function handle(raw: unknown, signal?: AbortSignal): Promise<unknow
         .update(requests)
         .set({
           status: q.action === "reject" ? "rejected" : "abandoned",
-          rejectedReason: q.message || "撤回修改",
+          rejectedReason: q.message?.trim() || (q.action==="reject"?"退回修改":"撤回修改"),
+          sourceMeta:sql`${requests.sourceMeta} || jsonb_build_object('ontologyDecisionBy',${actor}::text)`,
+          reviewedAt:q.action==="reject"?new Date():null,
           updatedAt: new Date(),
         })
         .where(and(eq(requests.id, cr), eq(requests.nodeId, q.id), eq(requests.spaceId, space)))

@@ -344,6 +344,7 @@ export function AiOptions({
           <small>
             位置 {context.evidence.start}–{context.evidence.end}{" "}
             {context.evidence.truncated ? " · 已截取片段" : ""}
+            {(context.partialStart || context.partialEnd) && " · 建模将跳过边界处的残句，必要时请重新选择起点。"}
           </small>
           <p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{context.text}</p>
         </div>
@@ -473,6 +474,10 @@ export function BasisDetails({
         {basis.matches.length ? `原文定位 ${basis.matches.length} 处` : "无直接文字匹配"}
       </summary>
       {basis.column && <small style={{ overflowWrap: "anywhere" }}>来源标识 {basis.column}</small>}
+      {basis.dependencies?.map(d=><p key={d.column+d.label}>关联目录 · {d.label} · <code>{d.column}</code></p>)}
+      {basis.rules?.map(r=><p key={[r.match.index,r.match.start,r.label].join("/")}>
+        {r.status==="conflict"?"需复核":"原文规则"} · {r.label} · 文档 {r.match.index+1} · {r.match.start}–{r.match.end}
+      </p>)}
       {basis.matches.map((match) => {
         const ref = refs[match.index];
         if (!ref) return null;
@@ -571,6 +576,8 @@ export function Provenance({ id, ai, run }: { id: string; ai: Generation; run?: 
           原文定位包含名称匹配{ai.analysis ? "与 AI 语义建议" : ""}。请核对语境、否定词和统计口径。
         </p>
       )}
+      {ai.basis?.some(b=>b.rules?.length)&&
+        <p>本地核对了 {ai.basis.filter(b=>b.rules?.length).length} 项模型定义的原文规则，展开对应项可查看目录和原句。</p>}
       {ai.analysis && (
         <div>
           <strong>语义复核 · 补充定位 {ai.analysis.matches} 处</strong>
@@ -627,32 +634,40 @@ export function Provenance({ id, ai, run }: { id: string; ai: Generation; run?: 
     </div>
   );
 }
-export function AiHistory({ id }: { id: string }) {
+export function AiHistory({ id,version }: { id: string;version?:number }) {
+  const [page,turn]=useState(1);
+  async function load(page:number){
+    set(undefined);
+    warn(false);
+    try{
+      set(await request("ai-history",{id,version,page}));
+      turn(page);
+    }catch{warn(true)}
+  }
   const [items, set] = useState<{ run: string; ai: Generation; adjustments?:import("busabase-core/ontology/discovery").Proposal["adjustments"] }[]>();
   const [error, warn] = useState(false);
   return (
     <details
       onToggle={async (e) => {
         if (!e.currentTarget.open) return;
-        set(undefined);
-        warn(false);
-        try {
-          set(await request("ai-history", { id }));
-        } catch {
-          warn(true);
-        }
+        await load(1);
       }}
     >
-      <summary>AI 建模依据与采纳记录</summary>
+      <summary>{version?"v"+version+" 发布时的建模依据":"AI 建模依据与采纳记录"}</summary>
       <p>
         {error
           ? "记录不可用，请核对权限"
           : !items
             ? "加载中…"
             : items.length
-              ? "最近 10 次采纳记录。请对照当前草稿复核后续修改。"
-              : "暂无 AI 采纳记录"}
+              ? version?"截至本版提交时的历次采纳，与本版定义对照。":"请对照当前草稿复核后续修改。"
+              : page>1?"已到最后一页":"暂无 AI 采纳记录"}
       </p>
+      {(page>1||items?.length===10)&&<div className="on-line">
+        <button type="button" disabled={page===1} onClick={()=>load(page-1)}>上一页采纳记录</button>
+        <small>第 {page} 页</small>
+        <button type="button" disabled={items?.length!==10} onClick={()=>load(page+1)}>下一页采纳记录</button>
+      </div>}
       {items?.map((x) => (
         <div key={x.run}>
           <Provenance id={id} ai={x.ai} run={x.run} />

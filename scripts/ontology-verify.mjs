@@ -110,12 +110,12 @@ async function start(port) {
   for (let i = 0; i < 40; i++) {
     if (child.exitCode !== null) throw Error("QA server failed to start");
     const result = await fetch("http://127.0.0.1:" + port + "/ontology", {
-      signal: AbortSignal.timeout(4000),
-    }).catch(() => null);
-    if (result?.ok) {
-      await result.text();
-      return child;
-    }
+      signal: AbortSignal.timeout(8000),
+    }).then(async response=>{
+      await response.text();
+      return response.ok;
+    }).catch(() => false);
+    if (result) return child;
     await delay(250);
   }
   throw Error("QA startup timeout");

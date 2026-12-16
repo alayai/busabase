@@ -1,6 +1,7 @@
 import "server-only";
 import type { DbInstance } from "../../db";
-import { buildBasis } from "./ai-evidence";
+import { buildBasis, completeText, sliceEvidence } from "./ai-evidence";
+import {groundProposal} from "./ai-grounding";
 import { applySemantic, semanticInput } from "./ai-analysis";
 import { compileSuggestion, constrainRequest, generationSchema } from "./ai-model";
 import { sourceFor } from "./assertions";
@@ -43,7 +44,8 @@ export async function evidenceWindow(
   if (!chunk) return unavailable("DOCUMENT_REQUIRED");
   const segment = await readSegment(s, { document, chunk });
   const start = input.start;
-  const text = segment.text.slice(start, start + 1600);
+  const window = sliceEvidence(segment.text, start);
+  const { text } = window;
   if (!text.trim()) return unavailable("DOCUMENT_REQUIRED");
   const evidence: ModelEvidence = {
     source: s.id,
@@ -56,7 +58,7 @@ export async function evidenceWindow(
     truncated: start > 0 || text.length < segment.text.length,
   };
   await guard();
-  return { evidence, text, fingerprint: hash(evidence) };
+  return { evidence, ...window, fingerprint: hash(evidence) };
 }
 
 const rules = [
@@ -67,7 +69,7 @@ const rules = [
   "若 catalog 为空，用 attributes 定义每个对象的属性及类型。只生成需求提到的对象、属性、关系和指标。",
 ].join("\n");
 
-async function chat(
+export async function chat(
   model: string,
   rules: string,
   content: string,
@@ -136,8 +138,8 @@ export async function generate(
           .map((r) => ({ name: r.label, to: data.concepts.find((t) => t.id === r.to)?.label })),
       })) ?? [],
     ...(contexts.length > 1
-      ? { documents: contexts.map((c, i) => ({ index: i + 1, text: c.text })) }
-      : { document: contexts[0]?.text ?? "" }),
+      ? { documents: contexts.map((c, i) => ({ index: i + 1, text: completeText(c) })) }
+      : { document: contexts[0] ? completeText(contexts[0]) : "" }),
   });
   if (content.length > 6000 || (data?.concepts.length ?? 0) > 12) return unavailable("AI_LIMIT");
   if (data && !data.concepts.some((c) => c.props.length)) return unavailable("AI_SCOPE");
@@ -188,6 +190,7 @@ export async function generate(
         output: hash(analysis),
       };
     }
+    groundProposal(proposal,contexts,catalog?.report.model);
     return proposal;
   } catch (e) {
     if (e instanceof Error && "code" in e) throw e;

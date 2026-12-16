@@ -1,8 +1,10 @@
 # New Ontology · 团队候选版
 
-[M11 文档修订与模型差异](docs/ontology/M11_IMPACT.md) · [增量同步与工作区映射](docs/ontology/M11_SYNC.md) · [当前只读质检问答](http://127.0.0.1:15443/ontology?open=m70dd47ce&questions=1) · [双来源建模](http://127.0.0.1:15420/ontology?open=m70359606&discovery=1)
+**[手工测试手册](docs/ontology/MANUAL_TEST.md)** · [10 分钟检查现有连接](docs/ontology/MANUAL_TEST.md#route-a) · [固定样例练习](docs/ontology/MANUAL_TEST.md#route-b) · [真实三方联调](docs/ontology/MANUAL_TEST.md#route-c)
 
-[M11～M13 目标和开发顺序](docs/ontology/M1113_PLAN.md) · [首批交付与复跑](docs/ontology/M11_ACCEPTANCE.md) · [协同建模操作](docs/ontology/THREE_SYSTEMS_MANUAL.md#M11) · [本机质检查询](http://127.0.0.1:15443/ontology?open=m7d520190&questions=1)
+[中文问答与追问](docs/ontology/M12_LANGUAGE.md) · [协同建模与查询验收](docs/ontology/M11_M12_READ.md) · [当前只读质检问答](http://127.0.0.1:15443/ontology?open=mf7b0eedd&questions=1) · [双来源建模](http://127.0.0.1:15420/ontology?open=m70359606&discovery=1)
+
+[M11～M13 目标和开发顺序](docs/ontology/M1113_PLAN.md) · [首批交付与复跑](docs/ontology/M11_ACCEPTANCE.md) · [协同建模操作](docs/ontology/THREE_SYSTEMS_MANUAL.md#M11) · [增量同步与工作区映射](docs/ontology/M11_SYNC.md)
 
 M11 首批构建 `oHZEBOUeuOM0IJer1pDI6` 支持浏览已登记的 WeKnora 知识库，勾选分块并联合只读目录建模。Auto-Ontology 提供结构，New Ontology 调用本机 Ollama 生成建议。审阅页可复核来源变化，指标与问答页可查看受控 Text to QL 计划及实际执行引擎。
 

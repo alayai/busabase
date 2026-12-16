@@ -51,6 +51,11 @@ const pass = (name, details = {}) => {
 const text =
   "物料按物料编号唯一标识，质量问题按问题编号唯一标识。物料可涉及多个质量问题。M01 涉及 Q01。M02 不涉及 Q02。";
 let changedText = "";
+let purchasing = false;
+const purchaseDocs = [
+  "采购明细以订单号和行号作为复合业务键。采购明细金额必填。指标采购总额定义为采购明细金额的合计。",
+  "采购明细金额选填。",
+];
 let version = 1,
   invalid = "",
   catalogVersion = 1,
@@ -95,7 +100,21 @@ const synthetic = createServer(async (req, res) => {
             schemas: [
               {
                 name: "quality",
-                tables: [table("mat", "物料", "物料编号"), table("issue", "质量问题", "问题编号")],
+                tables: purchasing
+                  ? [
+                      {
+                        id: "line",
+                        name: "采购明细",
+                        description: "明细粒度",
+                        pk: ["po", "seq"],
+                        columns: [
+                          { id: "seq", name: "行号", type: "text", is_nullable: false },
+                          { id: "po", name: "订单号", type: "text", is_nullable: false },
+                          { id: "amt", name: "金额", type: "numeric", is_nullable: true },
+                        ],
+                      },
+                    ]
+                  : [table("mat", "物料", "物料编号"), table("issue", "质量问题", "问题编号")],
               },
             ],
           },
@@ -121,7 +140,11 @@ const synthetic = createServer(async (req, res) => {
     knowledge_id: invalid === "wrong" ? "other" : id,
     knowledge_base_id: "fixture",
     tenant_id: 17,
-    content: version === 1 || id !== "qa-1" ? text : changedText || text + "更新。",
+    content: purchasing
+      ? (purchaseDocs[Number(id.slice(3)) - 1] ?? text)
+      : version === 1 || id !== "qa-1"
+        ? text
+        : changedText || text + "更新。",
     content_revision: id === "qa-1" ? version : 1,
     is_enabled: invalid !== "off",
     chunk_index: 0,
@@ -386,7 +409,9 @@ try {
   browser = await chromium.launch({ channel: "msedge", headless: true });
   page = await browser.newPage({ viewport: { width: 1460, height: 945 } });
   page.on("pageerror", (e) => errors.push(e.message));
-  page.on("dialog", (d) => d.accept());
+  page.on("dialog", (d) =>
+    d.type() === "prompt" ? d.accept("复核关系方向后重新提交") : d.accept(),
+  );
   page.setDefaultTimeout(22000);
   await page.goto(origin + "/ontology?open=" + created.namespace + "&discovery=1");
   await button("选用目录并浏览 WeKnora").click();
@@ -458,6 +483,30 @@ try {
     to = body.concepts.find((c) => c.label === "质量问题");
   const link = body.relations.find((r) => r.from === from.id && r.to === to.id);
   assert.ok(link, "missing link from material to issue");
+  const byId = (id) => ai.basis.find((b) => b.id === id);
+  assert.ok(byId(from.id).column && byId(from.id).matches.length);
+  assert.ok(byId(from.props[0].id).column && byId(from.props[0].id).matches.length);
+  assert.deepEqual(
+    byId(link.id).dependencies.map((d) => d.column),
+    [byId(from.id).column, byId(to.id).column],
+  );
+  assert.ok(byId(link.id).matches.length);
+  const proof = page
+    .locator(".oi-compare tr")
+    .filter({ hasText: link.label })
+    .filter({ hasText: "关联目录" })
+    .first();
+  await proof.locator("summary").first().click();
+  await proof
+    .getByRole("button", { name: /文档 1 ·/ })
+    .first()
+    .click();
+  await proof.locator(".oi-quote").filter({ hasText: link.label }).waitFor();
+  await snap("12-joint");
+  pass("Edge 对象、属性与关系逐项关联目录和原句", {
+    mapped: ai.basis.filter((b) => b.column && b.matches.length).length,
+    relationColumns: byId(link.id).dependencies.length,
+  });
   const selected = preview.changes.filter((d) => d.state === "add").map((d) => d.path);
   const apply = { run: preview.run, revision: 1, selected };
   catalogVersion = 2;
@@ -538,11 +587,28 @@ try {
   await page.getByText(/文档 1 · 与采纳时一致/).waitFor();
   await snap("07-recheck");
   pass("采纳后按来源检查目录与原文，变化及不可用状态分开呈现");
+  const rejected = await click("submit", button("提交审阅"));
+  await click("reject", button("退回"));
+  await page.getByText(/已退回 · 复核关系方向后重新提交/).waitFor();
+  const returned = await call("get");
+  const decisions = returned.decisions;
+  const rejectedEntry = decisions.find((d) => d.cr === rejected.cr);
+  assert.ok(rejectedEntry.actor && rejectedEntry.submittedBy && rejectedEntry.updatedAt);
+  await call("publish", { revision: returned.model.revision, cr: rejected.cr }, /审阅版本/);
   await click("submit", button("提交审阅"));
   await button("确认并发布").waitFor();
   assert.equal((await call("get")).model.active, 0);
   await click("publish", button("确认并发布"));
   await page.getByText("v1 已发布", { exact: true }).first().waitFor();
+  const v1 = await click("ai-history", page.getByText("v1 发布时的建模依据", { exact: true }));
+  assert.equal(v1[0].run, preview.run);
+  assert.equal(v1[0].ai.catalog.digest, ai.catalog.digest);
+  await call("ai-history", { version: 2 }, /发布版本/);
+  await snap("13-review");
+  pass("Edge 退回、失效审批、再提交、发布版本和采纳记录关联", {
+    actorRecorded: !!rejectedEntry.actor,
+    version: 1,
+  });
   const key = (c) => c.props.find((p) => p.key).id;
   for (const [c, v] of [
     [to, "Q01"],
@@ -571,6 +637,15 @@ try {
   await button(/查询发布版/).click();
   await page.getByLabel("业务问题").fill(question);
   const plan = await click("query-plan", button("生成计划"));
+  assert.equal(plan.compiled.format, "ontology.read.v1");
+  assert.deepEqual(
+    plan.compiled.steps.map((s) => s.operation),
+    ["root", "relations", "evidence"],
+  );
+  await page
+    .getByLabel("只读执行步骤")
+    .getByText(/核实来源权限/)
+    .waitFor();
   assert.equal(plan.plan.evidence, true);
   assert.ok(plan.plan.root);
   assert.equal(plan.engine, "model");
@@ -578,8 +653,32 @@ try {
   await snap("05-plan");
   const result = await click("query-execute", button("执行计划"));
   assert.equal(result.planHash, plan.planHash);
+  assert.equal(result.compiledHash, plan.compiledHash);
+  assert.equal(result.receipt.engine, plan.engine);
+  assert.equal(result.receipt.citations, 1);
+  await page.getByText(/执行回执 · v1/).click();
+  await page.getByText("编译摘要 " + plan.compiledHash, { exact: true }).waitFor();
+  pass("签名计划与执行回执一致，原文范围已核对", {
+    format: plan.compiled.format,
+    steps: plan.compiled.steps.map((s) => s.operation),
+    receipt: result.receipt,
+    compiledHash: result.compiledHash,
+  });
   assert.equal(result.citations.length, 1);
   assert.equal(result.citations[0].document, docId);
+  assert.equal(plan.compiled.retrieval.scope, "result");
+  assert.equal(plan.compiled.retrieval.verify, "live");
+  assert.equal(result.citations[0].source, source);
+  assert.equal(result.citations[0].revision, String(pick.revision));
+  assert.ok(result.citations[0].assertion);
+  const quote = result.citations[0];
+  assert.equal(checked.windows[0].text.slice(quote.start, quote.end), quote.text);
+  pass("M12 approved claim and live evidence range rechecked", {
+    revision: quote.revision,
+    start: quote.start,
+    end: quote.end,
+    scope: plan.compiled.retrieval.scope,
+  });
   await page.getByText(/已核验的文档引用 1 条/).waitFor();
   const negative = await call("query-ask", { question: "M02 的文档证据" });
   assert.equal(negative.status, "unanswerable");
@@ -659,6 +758,7 @@ try {
     assert.equal(audit.fields[0].path, path);
     assert.ok(!JSON.stringify(audit).includes("M01"));
     assert.equal(audit.evidence.revision, "3");
+    assert.equal((await call("ai-history", { version: 1 }))[0].adjustments?.length ?? 0, 0);
     pass("Edge 连续同步后保留待审变更、原文定位、目录和修订重验、单字段采纳及防重放", {
       path,
       active: after.model.active,
@@ -711,6 +811,258 @@ try {
     assert.ok(objects > 0);
     report.services.autoProbe = "read-only, separate from fixture";
     pass("日常工作台仅核对 Auto-Ontology 已授权目录读取", { objects });
+  }
+  if (!trial) {
+    purchasing = true;
+    const purchase = await call("create", { name: "采购明细联合验证 " + randomUUID().slice(0, 8) });
+    id = purchase.id;
+    const catalog = await add("采购目录", { kind: "auto", profile: "qaauto", database: "qa" });
+    const library = await add("采购规范", { kind: "weknora", profile: "contract", kb: "fixture" });
+    const proof = await call("wk-preview", { source: library, picks });
+    const documents = proof.windows.map(({ evidence: e, fingerprint }) => ({
+      source: e.source,
+      document: e.document,
+      chunk: e.chunk,
+      start: e.start,
+      fingerprint,
+    }));
+    const proposal = await call("ai-preview", {
+      source: catalog,
+      documents,
+      consent: true,
+      revision: 1,
+      goal: "只保留采购明细一个对象，业务键为订单号和行号。采购总额对金额求和。不要建立关系。",
+    });
+    const { model: structure, ai: provenance } = proposal.report;
+    const line = structure.concepts[0];
+    const keys = line.props.filter((p) => p.key);
+    assert.deepEqual(
+      keys.map((p) => p.label),
+      ["订单号", "行号"],
+    );
+    const amount = line.props.find((p) => p.label === "金额");
+    const total = structure.measures.find((m) => m.label === "采购总额");
+    assert.equal(total.fn, "sum");
+    assert.equal(total.field, amount.id);
+    const evidence = provenance.basis.find((b) => b.id === amount.id);
+    assert.ok(evidence.conflict && evidence.column);
+    assert.deepEqual(
+      evidence.rules.map((r) => r.match.index),
+      [0, 1],
+    );
+    const metricProof = provenance.basis.find((b) => b.id === total.id);
+    assert.ok(metricProof.dependencies.some((d) => d.column === evidence.column));
+    assert.ok(metricProof.rules.some((r) => r.label.includes("合计")));
+    const selected = proposal.changes
+      .filter((d) => d.state === "add")
+      .map((d) => d.path)
+      .reverse();
+    const input = { run: proposal.run, revision: 1, selected };
+    const acknowledged = provenance.basis.filter((b) => b.conflict).map((b) => b.id);
+    await call("import-apply", input, /文档冲突/);
+    await call(
+      "import-apply",
+      { ...input, acknowledged, selected: selected.filter((p) => p !== keys[1].id + "/*") },
+      /复合业务键/,
+    );
+    purchaseDocs[1] += "更新。";
+    await call("import-apply", { ...input, acknowledged }, /原文已变化/);
+    purchaseDocs[1] = "采购明细金额选填。";
+    const adoption = await call("import-apply", {
+      ...input,
+      acknowledged,
+      reason: "保留目录约束，金额允许留空",
+    });
+    const bound = await call("provision", { revision: adoption.revision });
+    const publish = async (revision) => {
+      const { cr } = await call("submit", { revision });
+      return call("publish", { revision, cr });
+    };
+    await publish(bound.revision);
+    const writeLine = (seq, amt, refusal) =>
+      call(
+        "write",
+        {
+          version: 1,
+          concept: line.id,
+          values: { [keys[0].id]: "PO-1", [keys[1].id]: seq, [amount.id]: amt },
+        },
+        refusal,
+      );
+    await writeLine("1", 120);
+    await writeLine("2", 80);
+    await writeLine("2", 900, /业务键重复/);
+    const aggregation = await call("query-plan", { question: "采购总额" });
+    assert.equal(aggregation.compiled.engine, "postgres");
+    assert.equal(aggregation.compiled.steps[0].operation, "aggregate");
+    const sum = await call("query-execute", {
+      trace: aggregation.trace,
+      signature: aggregation.signature,
+    });
+    assert.equal(sum.compiledHash, aggregation.compiledHash);
+    assert.equal(sum.receipt.matched, 2);
+    assert.equal(sum.receipt.returned, 2);
+    assert.equal(sum.value, 200, JSON.stringify(sum));
+    const state = (await call("get")).model;
+    state.draft.concepts[0].description = "按订单号和行号核对采购明细";
+    state.draft.measures.find((m) => m.id === total.id).aliases = "采购合计";
+    state.draft.measures.push(
+      { ...total, id: "mean", label: "平均金额", fn: "avg" },
+      { ...total, id: "lines", label: "行数", fn: "count" },
+      {
+        ...total,
+        id: "significant",
+        label: "大额合计",
+        filters: [{ op: "gt", field: amount.id, value: "100" }],
+      },
+      {
+        ...total,
+        id: "ratio",
+        label: "大额占比",
+        fn: "ratio",
+        numerator: { op: "gt", field: amount.id, value: "100" },
+      },
+    );
+    const changed = await call("save", { revision: state.revision, draft: state.draft });
+    await publish(changed.revision);
+    const versions = await call("get");
+    assert.equal(versions.model.active, 2);
+    const groups = await call("query-ask", { question: "按行号统计采购合计" });
+    assert.equal(groups.engine, "postgres");
+    assert.deepEqual(groups.groups.map((g) => [g.key, g.value]).sort(), [
+      ["1", 120],
+      ["2", 80],
+    ]);
+    assert.equal(
+      (await call("query-ask", { question: "按不存在字段统计采购合计" })).status,
+      "clarify",
+    );
+    assert.equal((await call("query-ask", { question: "更新采购合计" })).status, "unanswerable");
+    const checks = {};
+    for (const [name, expected] of [
+      ["采购合计", 200],
+      ["平均金额", 100],
+      ["行数", 2],
+      ["大额合计", 120],
+      ["大额占比", 0.5],
+    ]) {
+      const result = await call("query-ask", { question: name });
+      const control = await call("metric-preview", {
+        revision: versions.model.revision,
+        draft: versions.model.draft,
+        intent: { metric: result.plan.metric },
+      });
+      assert.equal(result.engine, "postgres");
+      assert.equal(result.value, expected);
+      assert.equal(control.value, result.value);
+      checks[name] = result.value;
+    }
+    const literal = await call("query-ask", {
+      intent: { metric: total.id, filters: [{ field: keys[0].id, value: "PO-'1" }] },
+    });
+    assert.equal(literal.value, null);
+    assert.equal(literal.engine, "postgres");
+    pass("PostgreSQL 参数化筛选、别名、分组和本体计算逐项对照", {
+      checks,
+      groups: groups.groups.length,
+    });
+    assert.equal(versions.history.length, 2);
+    assert.ok(versions.history.every((v) => v.reviewer && v.cr));
+    const atVersion = async (version) => (await call("ai-history", { version }))[0];
+    const older = await atVersion(1),
+      newer = await atVersion(2);
+    assert.equal(older.run, proposal.run);
+    assert.ok(!older.ai.feedback.some((f) => f.current === "按订单号和行号核对采购明细"));
+    assert.ok(newer.ai.feedback.some((f) => f.current === "按订单号和行号核对采购明细"));
+    await page.goto(origin + "/ontology?open=" + purchase.namespace);
+    await button("审阅与版本").click();
+    const section = page.getByText("v2 发布时的建模依据", { exact: true });
+    await section.click();
+    const versionPanel = section.locator("..");
+    await versionPanel.getByText("已人工确认", { exact: false }).first().waitFor();
+    await versionPanel
+      .getByText(/采纳后修改/)
+      .first()
+      .click();
+    await versionPanel
+      .getByText(/按订单号和行号核对采购明细/)
+      .first()
+      .waitFor();
+    await snap("14-purchase");
+    await button("指标与问答").click();
+    const spoken = "采购明细一共花了多少钱？";
+    const aiBox = page.getByLabel(/使用本机 AI 理解本次问题/);
+    await page.getByLabel("业务问题").fill(spoken);
+    assert.equal(await aiBox.isChecked(), false);
+    await aiBox.check();
+    const interpreted = await click("query-plan", button("生成计划"));
+    assert.equal(interpreted.status, "planned", JSON.stringify(interpreted));
+    assert.equal(interpreted.modelCalls, 1);
+    assert.equal(interpreted.parser, model);
+    assert.equal(interpreted.plan.metric, total.id);
+    assert.equal(interpreted.engine, "postgres");
+    await page.getByText(/问题解析 · Ollama/).waitFor();
+    await snap("15-language");
+    const actual = await click("query-execute", button("执行计划"));
+    assert.equal(actual.value, 200);
+    assert.equal(actual.modelCalls, 1);
+    assert.equal(actual.parser, model);
+    await page.getByLabel("基于此结果追问").fill("按行号分组");
+    const nextPlan = await click("query-plan", button("生成追问计划"));
+    assert.equal(nextPlan.parent, actual.trace);
+    assert.equal(nextPlan.plan.group, keys[1].id);
+    assert.equal(nextPlan.plan.metric, total.id);
+    assert.equal(nextPlan.modelCalls, 0);
+    const grouped = await click("query-execute", button("执行计划"));
+    assert.equal(grouped.groups.length, 2);
+    await page.getByLabel("基于此结果追问").fill("只看行号等于2");
+    const filtered = await click("query-plan", button("生成追问计划"));
+    assert.equal(filtered.parent, grouped.trace);
+    assert.equal(filtered.plan.group, keys[1].id);
+    const second = await click("query-execute", button("执行计划"));
+    assert.equal(second.value, 80);
+    await page.getByText(/执行回执 · v2/).click();
+    await snap("16-follow");
+    pass("Edge 连续追问分组和筛选复用已验签的范围", {
+      sum: actual.value,
+      groups: grouped.groups.length,
+      filtered: second.value,
+    });
+    await page.getByLabel("业务问题").fill("采购合计和平均金额");
+    assert.equal(await aiBox.isChecked(), false);
+    await aiBox.check();
+    const ambiguous = await click("query-plan", button("生成计划"));
+    assert.equal(ambiguous.status, "clarify");
+    assert.equal(ambiguous.modelCalls, 0);
+    const writeAttempt = await call("query-plan", { question: "修改采购总额", assist: true });
+    assert.equal(writeAttempt.status, "unanswerable");
+    assert.equal(writeAttempt.modelCalls, 0);
+    await call("query-ask", { question: spoken, assist: true }, /工作台查询计划/);
+    const dbAI = postgres(pg.href, { max: 1 });
+    try {
+      const [entry] = await dbAI`select stats,plan from ont_query_runs where id=${actual.trace}`;
+      assert.equal(entry.stats.modelCalls, 1);
+      assert.equal(entry.stats.parser, model);
+      assert.ok(!JSON.stringify(entry).includes(spoken));
+    } finally {
+      await dbAI.end();
+    }
+    pass("Edge 授权词表和本机 Ollama 解析、独立执行、跨指标澄清与拒绝写入", {
+      question: spoken,
+      parser: actual.parser,
+      modelCalls: actual.modelCalls,
+      engine: actual.engine,
+      value: actual.value,
+    });
+    assert.deepEqual(errors, []);
+    pass("采购明细复合键、跨文档冲突、无修订号更新、重复行拒绝、聚合和 Edge 新旧版本对照", {
+      keys: keys.map((p) => p.label),
+      documents: documents.length,
+      metric: total.label,
+      value: sum.value,
+      engine: sum.engine,
+      versions: [1, 2],
+    });
   }
   report.finished = new Date();
   pass("completed");

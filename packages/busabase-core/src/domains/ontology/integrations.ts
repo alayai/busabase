@@ -3,12 +3,13 @@ import {lockCurrentGrant,sourceAllowed,teamMode,teamScope} from "./team"
 import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { evidenceWindow, generate, localModel } from "./ai";
 import { references, requiredReviews } from "./ai-evidence";
+import {incompleteIdentity} from "./ai-grounding";
 import { changesSinceApproval,duplicateHints } from "./ai-analysis";
 import { enqueue,modelTask,modelTasks,type JobLease } from "./ai-jobs";
 import { storage } from "openlib/storage";
 import { z } from "zod";
 import type { DbInstance } from "../../db";
-import { busabaseNodes as nodes, busabaseChangeRequests as requests } from "../../db/schema";
+import { busabaseNodes as nodes, busabaseChangeRequests as requests, busabaseOperations as operations, busabaseCommits as commits } from "../../db/schema";
 import { mergeChangeRequest, reviewChangeRequest } from "../../logic/cr-lifecycle";
 import { assertNodePermission, buildNodeVisibilityCondition } from "../../logic/node-acl";
 import { createDoc } from "../doc/handlers";
@@ -22,6 +23,7 @@ import {
   directSource,
   hash,
   probeKnowledge,
+  verifyKnowledgeAccess,
   readSegment,
   registry,
   remoteModel,
@@ -135,6 +137,17 @@ const params = z
   .strict();
 type Params = z.infer<typeof params>;
 type Item = typeof ontModels.$inferSelect;
+async function cancelSourceJobs(tx: DbInstance, space: string, modelId: string, source: string) {
+  await tx.update(ontJobs)
+    .set({ state: "cancelled", lease: null, until: null, updatedAt: new Date(),
+      input: sql`${ontJobs.input}-'sealed'` })
+    .where(and(
+      eq(ontJobs.space, space),
+      eq(ontJobs.modelId, modelId),
+      sql`(${ontJobs.input}->>'source' = ${source} or (${ontJobs.input}->'sources') ? ${source})`,
+      inArray(ontJobs.state, ["queued", "running", "failed"]),
+    ));
+}
 const empty: Model = { concepts: [], relations: [] };
 function safe<T>(op: () => T): T {
   try {
@@ -270,12 +283,27 @@ export async function integrate(db: DbInstance, item: Item, actor: string, raw: 
       if (!q.evidence) fail("请先选择文档来源");
       return evidenceWindow(db,modelId,q.evidence);
     case "ai-history": {
+      let revision=item.revision,body=item.draft;
+      if(q.version!==undefined){
+        const [version]=await db.select({body:ontVersions.body,revision:sql<unknown>`${commits.payload}->'revision'`})
+          .from(ontVersions)
+          .innerJoin(operations,and(eq(operations.changeRequestId,ontVersions.cr),eq(operations.nodeId,modelId),
+            eq(operations.spaceId,space),eq(operations.operation,"ontology_publish")))
+          .innerJoin(commits,and(eq(commits.id,operations.headCommitId),eq(commits.spaceId,space),
+            sql`${commits.payload}->>'digest'=${ontVersions.digest}`))
+          .where(and(eq(ontVersions.space,space),eq(ontVersions.modelId,modelId),eq(ontVersions.version,q.version)));
+        if(!version||typeof version.revision!=="number")fail("发布版本或提交记录不存在");
+        revision=version.revision;
+        body=version.body;
+      }
       const rows=await db.select({run:ontImports.id,createdAt:ontImports.createdAt,report:ontImports.report})
         .from(ontImports).where(and(eq(ontImports.space,space),eq(ontImports.modelId,modelId),
-          eq(ontImports.status,"applied"),sql`${ontImports.source} like 'ai/%'`))
-        .orderBy(desc(ontImports.createdAt)).limit(10);
-      return rows.filter(r=>r.report.ai?.applied).map(({report,...rest})=>({...rest,adjustments:report.adjustments,ai:{...report.ai,
-        feedback:changesSinceApproval(report,item.draft)}}));
+          eq(ontImports.status,"applied"),sql`${ontImports.source} like 'ai/%'`,
+          sql`${ontImports.revision} < ${revision}`))
+        .orderBy(desc(ontImports.revision),desc(ontImports.id)).limit(10).offset((q.page-1)*10);
+      return rows.filter(r=>r.report.ai?.applied&&r.report.ai.applied.revision<=revision).map(({report,...rest})=>({...rest,
+        adjustments:report.adjustments?.filter(a=>a.revision<=revision),ai:{...report.ai,
+        feedback:changesSinceApproval(report,body)}}));
     }
     case "sources": {
       const docs = await db
@@ -363,6 +391,7 @@ export async function integrate(db: DbInstance, item: Item, actor: string, raw: 
             const [existing] = await tx.select().from(ontSources).where(and(sourceWhere,eq(ontSources.id,source)));
             if(existing&&!existing.disabled) fail("该数据库已经添加，请直接使用已有连接");
             await tx.update(ontSources).set({disabled:new Date()}).where(and(sourceWhere,eq(ontSources.id,previous.id)));
+            await cancelSourceJobs(tx as unknown as DbInstance, space, modelId, previous.id);
           }
         }
         await tx.insert(ontSources).values({id:source,space,modelId,kind:"auto",name:sourceName,config:saved})
@@ -376,13 +405,20 @@ export async function integrate(db: DbInstance, item: Item, actor: string, raw: 
       const value = q.connection;
       if (value.kind === "auto") fail("请从数据库列表选择数据库");
       const config = directSource(value);
+      if (config.kind !== "weknora") return unavailable("BAD_SOURCE");
+      const verifiedChunks = await verifyKnowledgeAccess(config);
       const signatureValue = signature(config);
       const source = hash([space, modelId, signatureValue]);
       const sealed = sealConnection(value, JSON.stringify([space, modelId, source]));
       const saved = {...config, signature: signatureValue, sealed};
-      await db.insert(ontSources).values({id:source, space, modelId, kind:value.kind, name:q.name, config:saved})
-        .onConflictDoUpdate({target:ontSources.id, set:{name:q.name, config:saved}});
-      return {source};
+      const insert = db.insert(ontSources).values({id:source, space, modelId, kind:value.kind, name:q.name, config:saved});
+      // Allow registering a new, empty KB. Never overwrite a working credential
+      // when no enabled chunk was available to verify the replacement.
+      const [record] = await (verifiedChunks
+        ? insert.onConflictDoUpdate({target:ontSources.id, set:{name:q.name, config:saved}})
+        : insert.onConflictDoNothing({target:ontSources.id})).returning();
+      if (!record) return unavailable("NO_VERIFIABLE_CHUNK");
+      return {source, verifiedChunks};
     }
     case "source-add": {
       const c = sourceInput.parse(q.config);
@@ -419,17 +455,7 @@ export async function integrate(db: DbInstance, item: Item, actor: string, raw: 
           const c = configured(s);
           if (c.kind === "doc") await checkDoc(tx as unknown as DbInstance, c.doc, space);
         } else {
-          await tx
-            .update(ontJobs)
-            .set({ state: "cancelled", lease: null, until: null, updatedAt: new Date(), input:sql`${ontJobs.input}-'sealed'` })
-            .where(
-              and(
-                eq(ontJobs.space, space),
-                eq(ontJobs.modelId, modelId),
-                sql`(${ontJobs.input}->>'source' = ${source} or (${ontJobs.input}->'sources') ? ${source})`,
-                inArray(ontJobs.state, ["queued", "running"]),
-              ),
-            );
+          await cancelSourceJobs(tx as unknown as DbInstance, space, modelId, source);
         }
       });
       return { ok: true };
@@ -620,7 +646,11 @@ async function exchange(db: DbInstance, item: Item, o: Owner, q: Params, signal?
       if(lease&&q.pinned!==pinned)return unavailable("SOURCE_CHANGED");
       if(q.action==="ai-queue"){
         if(!localModel())return unavailable("AI_DISABLED");
-        return enqueue(db,o,item.revision,id.parse(q.key),[...origins,...(q.source?[q.source]:[])],
+        const sources = [...origins, ...(q.source ? [q.source] : [])].sort();
+        // The enqueue transaction holds the model lock. Take source locks after
+        // discovery so a concurrent switch cannot enqueue work on a retired DB.
+        for (const source of sources) await sourceFor(db, modelId, source, true);
+        return enqueue(db,o,item.revision,id.parse(q.key),sources,
           {action:"ai-preview",id:modelId,revision:item.revision,goal:q.goal,consent:true,advanced:q.advanced,bases,pinned,
             source:q.source,documents:q.documents,evidence:q.evidence});
       }
@@ -730,9 +760,16 @@ async function exchange(db: DbInstance, item: Item, o: Owner, q: Params, signal?
     )
       fail("预览范围已变化");
     const deltas = safe(() => compareModels(baseline, item.draft, report.model, locks, ignored));
+    // Insert new key columns in catalog order regardless of checkbox order.
+    const order=new Map(deltas.map((d,i)=>[d.path,i]));
+    const selected=report.ai?[...q.selected].sort((a,b)=>(order.get(a)??-1)-(order.get(b)??-1)):q.selected;
     const updated = safe(() =>
-      applySelection(item.draft, baseline, report.model, deltas, q.selected),
+      applySelection(item.draft, baseline, report.model, deltas, selected),
     );
+    if(report.ai){
+      const incomplete=incompleteIdentity(report.model,updated.draft,q.selected);
+      if(incomplete)fail(incomplete+" 的复合业务键需按建议顺序完整采纳，请检查键字段和必填约束");
+    }
     const values = { baseline: updated.baseline, locks, ignored, updatedAt: new Date() };
     await tx
       .insert(ontCatalogs)

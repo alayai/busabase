@@ -1,0 +1,7 @@
+Material 表示物料。
+Material 的业务键是 Material Code。
+Material的Material Name 必填。
+Quality Issue 表示物料质量问题。
+Quality Issue 的业务键是 Issue Number。
+Quality Issue的material_code 对应 Material的Material Code。
+Quality Issue的Issue Description 选填。

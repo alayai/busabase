@@ -26,6 +26,7 @@ const names = { auto: "Auto-Ontology", weknora: "WeKnora" };
 const errors: Record<string, string> = {
   AUTO_SCOPE_INVALID: "数据库不可用，请刷新数据库列表并重新选择。",
   SCOPE_DENIED: "无法读取所选范围，请核对令牌、资源 ID 和所属租户。",
+  NO_VERIFIABLE_CHUNK: "未找到可用于验证新凭据的分块，已保留原连接。请先确认文档已解析并启用。",
   BAD_CONTRACT: "服务返回的数据格式不兼容，请核对地址和服务版本。",
   COMPILING: "远端模型正在编译，请稍后重试。",
   SOURCE_UNAVAILABLE: "连不到服务，请检查根地址、端口和服务运行状态。",
@@ -235,10 +236,11 @@ function Provider({ kind, id, local, sources, registry, refresh }: ProviderProps
     }
   }
   async function save() {
+    let result = "连接已保存。点击测试读取，确认所选资源可以访问。";
     if (!wk && direct) {
       await request("auto-connect", { id, name, database: scope, ...catalogParams() });
     } else if (direct) {
-      await request("source-connect", {
+      const { verifiedChunks } = await request<{ verifiedChunks: boolean }>("source-connect", {
         id,
         name,
         connection: {
@@ -250,6 +252,9 @@ function Provider({ kind, id, local, sources, registry, refresh }: ProviderProps
           token,
         },
       });
+      result = verifiedChunks
+        ? "已验证知识库、文档及分块读取权限，连接已保存。"
+        : "已验证知识库和文档列表，连接已保存。暂未找到可验证的分块。";
     } else {
       await request("source-add", {
         id,
@@ -261,7 +266,7 @@ function Provider({ kind, id, local, sources, registry, refresh }: ProviderProps
     setEditing(undefined);
     showForm(false);
     await refresh();
-    return "连接已保存。点击测试读取，确认所选资源可以访问。";
+    return result;
   }
   const icon = wk ? <BookOpenCheck size={24} /> : <Database size={24} />;
   return (

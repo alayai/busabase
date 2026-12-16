@@ -1,0 +1,82 @@
+Build EBmC-BgUjQCZeFFbIbvqg · 2026-12-16T04:07:27.652Z
+PASS missing and invalid storage settings rejected
+RustFS bucket ready
+PostgreSQL migration complete
+PASS multipart, HEAD, range, signed GET, SHA-256, anonymous denial and abort 5244114
+PASS delete
+采购管理 http://127.0.0.1:15421/ontology?open=m2940ad43 1 · 供应订单 → 采购订单 · PO1
+设备维保 http://127.0.0.1:15421/ontology?open=m096edc9f 1 · 维修工单 → 工单 · W1
+PASS
+PASS canvas, keyboard, drag, layout, undo
+PASS conflict, Inbox, reject/resubmit, broken metric dependency
+PASS existing Base import, read-only mapping preview, original table
+PASS draft conflict, stale mapping, existing Base readback, concurrent publish [ 200, 409 ]
+Base duplicate response 409 {"error":"本体强约束 · 供应商 · recmxpm169hj2cl4o0 · 业务键重复 [\"\",\"s01\"]","code":"CONFLICT","data":{"reason":"ontology_constraint","code":"DUPLICATE_KEY"}}
+Bulk duplicate response 409 {"error":"本体强约束 · 供应商 · recmxpm16fiak27h5c · 业务键重复 [\"\",\"s01\"]","code":"CONFLICT","data":{"reason":"ontology_constraint","code":"DUPLICATE_KEY"}}
+PASS strict direct Base and atomic bulk checks
+PASS failed automatic writes left no approved CR
+PASS private intermediate Base: denied before grant, 2-hop path verified after grant, denied after revocation
+PASS workflow creation and update rejected duplicate keys in PostgreSQL
+PASS T32 member query plan rejected for a different actor and after intermediate Base access revoked
+PASS T16 native grid duplicate edit refused, no record changed
+PASS native pre-approval merge denied, reverse update and archive rollback, update CR, stale head and deletion
+PASS unit change invalidates previous review, explicit impact confirmation and withdrawal
+PASS independent fixture recomputation PO1 + PO2 = 150000 minor units, fanout = 250000, closure = 2/3
+create 200 
+get 200 
+nodmxpm1khbvh9axrw 1
+save 409 草稿已更新，请刷新后比较。未覆盖其他修改。
+provision 200 
+submit 200 
+submit 200 
+save 409 本体正在审阅，请先撤回
+publish 200 
+get 200 
+write 200 
+write 200 
+write 409 工单 · new · 业务键重复 ["","w1"]
+get 200 
+delete 409 工单 · recmxpm1lajd4bd9hk · 所属设备 找不到关联对象
+file 200 
+download 200 
+save 200 
+submit 200 
+withdraw 200 
+get 200 
+submit 200 
+publish 200 
+get 200 
+restore 200 
+submit 200 
+publish 200 
+get 200 
+archive 200 
+get 409 本体不存在或已归档
+PASS nodmxpm1khbvh9axrw
+PASS T03 transactional create rollback
+PASS T14 pause before adding relation and reuse both generated Bases
+PASS T10 rollback before version and after pointer, exactly one event on retry
+PASS T44 RustFS object persisted before DB failure, readback, replay
+PASS T44 unreachable RustFS endpoint, PostgreSQL available and retry succeeds
+PASS T44 S3 PUT interrupted mid-body, pending asset reused after retry
+PASS T44 committed attachment response dropped, retry returned the original id
+PASS versioned file, wrong model/hash, pending at merge blocked, retry, detach and restore
+PASS T04 archive and restore
+PASS T15 rename, type conversion, same-slug recreation, restore by field id
+PASS T13/T16 existing Base monitor warns about duplicate and blank keys, publication rejected
+PASS T01 native document + physical record heads + attachment readback
+t18-equipment 2 条已核对
+t18-technician 2 条已核对
+t18-work-order 3 条已核对
+T18 试用来源就绪，建模、发布与试用记录均由参与者完成。
+t18-equipment 2 条已核对
+t18-technician 2 条已核对
+t18-work-order 3 条已核对
+T18 试用来源就绪，建模、发布与试用记录均由参与者完成。
+PASS synthetic timer form only: reload, independent exports, merge without overwrite, invalid format, same actor, time limit, incomplete task
+PASS automated T18 rehearsal 采购 initial m4c243a52 3
+PASS automated T18 rehearsal 维保 initial m1af7ca51 7
+PASS PostgreSQL snapshots, native Doc, row heads, outbox and RustFS bytes survived restart
+PASS automated T18 rehearsal 采购 restart m4c243a52 3
+PASS automated T18 rehearsal 维保 restart m1af7ca51 7
+PASS QA processes 2026-12-16T04:08:52.892Z

@@ -2,6 +2,8 @@
 
 2026-12-16 · [正式启动 M11～M13](docs/ontology/M1113_PLAN.md)。M11 负责 WeKnora 文档和 Auto-Ontology 目录协同建模，M12 负责受控 Text to QL 与多源查询，M13 负责一站式建模、审阅、发布与问答。具体工作见[任务清单](docs/ontology/BACKLOG.md#M11)，按[验收场景](docs/ontology/ACCEPTANCE.md#M11)逐批交付。
 
+本机已验收 M11 的九项开发任务及 M12 的七项，见[第四批验收与复跑](docs/ontology/M11_M12_READ.md)和[中文问答与追问](docs/ontology/M12_LANGUAGE.md)。接下来推进外部 PostgreSQL 查询、多源融合、成本审计及 M13。真实企业联合数据、两人试用与生产交付分开签收。
+
 2026-12-15 · [M9-09～16、M10-09～16 开发交付与验收](docs/ontology/M910_FINAL.md)。本机已实现增量校验、受限分页、数据库聚合、建模任务、语义复核与质量评测。生产负载、企业样本授权和 T18 业务签收独立记录。下文为各批次历史结果。
 
 2026-12-15 · [M9、M10 第二批开发和验收](docs/ontology/M910_SECOND.md)。已交付多文档建模、字段原文定位、冲突复核、独立文档抽取进程和实例分页。五表十万实例与三十万关系的合成样本通过实际应用的校验、发布、查询和 Edge 浏览。增量校验、受限视图分页、并发容量与企业授权按[后续任务](docs/ontology/M910_SECOND.md#后续任务)继续跟踪。

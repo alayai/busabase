@@ -1,6 +1,6 @@
-import { hashId, type ModelEvidence, type Proposal } from "./discovery";
-import { references, sentences } from "./ai-evidence";
-import { canonical, normalize, propsOf, type Model, type Filter } from "./model";
+import { hashId, type Proposal } from "./discovery";
+import { references, sentences, type EvidenceWindow } from "./ai-evidence";
+import { canonical, normalize, propsOf, type Model, type Filter, type Metric, type Prop } from "./model";
 import type { BlockChange } from "./wk-delta";
 
 export type Impact = {
@@ -27,6 +27,7 @@ export type ImpactSource = {
   locks: string[];
   ignored: string[];
   baseline?: Model;
+  superseded?: ReadonlySet<string>;
 };
 type ObjectValue = Record<string, unknown>;
 type Slot = {
@@ -39,7 +40,7 @@ type Slot = {
   start: number;
   end: number;
 };
-export type ChangeWindow = { text: string; evidence: ModelEvidence };
+export type ChangeWindow = EvidenceWindow;
 const display = (v: unknown) =>
   typeof v === "boolean"
     ? v
@@ -62,12 +63,35 @@ function units(m: Model) {
   return map;
 }
 
+// Filters compare stored values before aggregation divides by 10^scale.
+// Scale belongs to the measured field, never to a different filter column.
+function storedThreshold(d: Metric, p: Prop, literal: string, magnitude = "", unit = "") {
+  const scale = d.field === p.id ? d.scale ?? 0 : 0;
+  if (!unit && (scale || (magnitude && p.unit))) return;
+  if (unit === "元") {
+    if (d.field === p.id && d.currency && d.currency !== "CNY") return;
+    const yuan = d.field === p.id && (d.currency === "CNY" || d.unit === "元" || d.unit === "CNY");
+    if (p.unit !== "元" && !(yuan && (!p.unit || (p.unit === "分" && scale === 2)))) return;
+    if (scale && d.unit && !["CNY", "元"].includes(d.unit)) return;
+  } else if (unit && unit !== p.unit) return;
+  const [whole, fraction = ""] = literal.split(".");
+  const digits = BigInt(whole + fraction);
+  const power = scale + (magnitude === "万" ? 4 : magnitude === "亿" ? 8 : 0) - fraction.length;
+  const numerator = digits * 10n ** BigInt(Math.max(power, 0));
+  const denominator = 10n ** BigInt(Math.max(-power, 0));
+  if (numerator > BigInt(Number.MAX_SAFE_INTEGER)) return;
+  if (scale && numerator % denominator !== 0n) return;
+  return String(Number(numerator) / Number(denominator));
+}
+
 // Only accept explicit, single-clause statements with a resolved owner and target.
-function readSlots(m: Model, window: ChangeWindow) {
+export function readSlots(m: Model, window: ChangeWindow) {
   const slots: Slot[] = [];
   for (const line of sentences([window])) {
     if (line.match.polarity === "uncertain") continue;
     const text = line.text.replace(/[。！？!?；;]$/u, "").trim();
+    // Match names on normalized text, but copy case-sensitive values from the source.
+    const original = line.original.trim().replace(/[。！？!?；;]$/u, "").trim();
     if (/并非|禁止|否认|未确认|尚未|例如|假设|是否|原先|曾经|原来|不再|[?？]/u.test(line.text))
       continue;
     const put = (
@@ -98,8 +122,9 @@ function readSlots(m: Model, window: ChangeWindow) {
       )
         continue;
       const tail = text.slice(owner.length).replace(/^的/, "").trim();
-      const alias = tail.match(/^(?:又称|别名为|简称)([\p{L}\p{N}_-]{1,36})$/u)?.[1];
-      if (alias && !m.concepts.some((other) => terms(other.label, other.aliases).includes(alias))) {
+      const alias = /^(?:又称|别名为|简称)/u.test(tail)
+        ? original.match(/(?:又称|别名为|简称)([\p{L}\p{N}_-]{1,36})$/u)?.[1] : undefined;
+      if (alias && !m.concepts.some((other) => terms(other.label, other.aliases).includes(normalize(alias)))) {
         const next = [c.aliases, alias].filter(Boolean).join("、");
         if (next.length <= 100) put(c, c.label, "aliases", "别名", next);
       }
@@ -112,7 +137,8 @@ function readSlots(m: Model, window: ChangeWindow) {
         if (!p.key && /^(?:为)?(?:可选|选填|可留空|允许为空|非必填)$/.test(value))
           put(p, label, "required", "必填", false);
         if (p.kind === "number") {
-          const unit = value.match(/^(?:的)?单位(?:为|是)([\p{L}%％/]{1,12})$/u)?.[1];
+          const unit = /^(?:的)?单位(?:为|是)/u.test(value)
+            ? original.match(/单位(?:为|是)([\p{L}%％/]{1,12})$/u)?.[1] : undefined;
           if (unit) put(p, label, "unit", "单位", unit);
         }
       }
@@ -128,7 +154,7 @@ function readSlots(m: Model, window: ChangeWindow) {
             continue;
           const verb = normalize(r.label);
           const label = [c.label, r.label, target.label].join(" → ");
-          for (const prefix of ["必须", "可以", "允许", "只能", ""]) {
+          for (const prefix of ["必须", "可以", "允许", "只能", "可", ""]) {
             if (!tail.startsWith(prefix + verb)) continue;
             const right = tail.slice(prefix.length + verb.length);
             if (!["多个", "多条", "一个", "一条", "单个"].some((q) => right === q + to)) continue;
@@ -165,24 +191,12 @@ function readSlots(m: Model, window: ChangeWindow) {
           );
         if (!match) continue;
         const op = ["超过", "大于", ">"].includes(match[1]) ? "gt" : "lt";
-        const unit = match[4] ?? "";
-        if (match[3] && !unit && p.unit) continue;
-        if (
-          unit &&
-          unit !== p.unit &&
-          !(unit === "元" && d.currency === "CNY" && !p.unit && !d.scale)
-        )
-          continue;
-        if (d.scale && unit === "元" && p.unit !== "元") continue;
-        const decimal = match[2].split(".")[1]?.length ?? 0;
-        const raw = Number(match[2].replace(".", ""));
-        const scale = (match[3] === "万" ? 4 : match[3] === "亿" ? 8 : 0) - decimal;
-        const n = scale >= 0 ? raw * 10 ** scale : raw / 10 ** -scale;
-        if (!Number.isSafeInteger(raw) || n > Number.MAX_SAFE_INTEGER) continue;
+        const n = storedThreshold(d, p, match[2], match[3], match[4]);
+        if (n === undefined) continue;
         const filters = d.filters ?? [];
         if (filters.filter((f) => f.field === p.id && f.op === op).length !== 1) continue;
         const value = filters.map(
-          (f): Filter => (f.field === p.id && f.op === op ? { ...f, value: String(n) } : f),
+          (f): Filter => (f.field === p.id && f.op === op ? { ...f, value: n } : f),
         );
         put(d, d.label + " · " + p.label, "filters", "指标筛选条件", value);
       }
@@ -225,6 +239,7 @@ export function impactPlan(
   for (const s of slots) {
     if (!applied.has(s.id) || !known.has(s.id) || !basis.has(s.id)) continue;
     const path = s.id + "/" + s.field;
+    if (origin.superseded?.has(path)) continue;
     if (!ai.applied.paths.includes(s.id + "/*") && !ai.applied.paths.includes(path)) continue;
     const group = fields.get(path) ?? [];
     group.push(s);

@@ -1,5 +1,5 @@
 import "server-only";
-import { and, desc, eq, inArray, isNull } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { getContextSpaceId, resolveActorId } from "../../context";
 import type { DbInstance } from "../../db";
 import {
@@ -21,7 +21,7 @@ import {
   verifyEvidence,
 } from "./connectors";
 import { assertClaim, type Claim, identify, polarity, triple } from "./knowledge";
-import { fail, inspect,inspectSummary } from "./merge";
+import { fail, inspect, inspectSummary } from "./merge";
 import type { Model, Row } from "./model";
 import {
   ontCandidates as candidates,
@@ -32,12 +32,17 @@ import {
   ontSources,
   ontVersions,
 } from "./schema";
-import { assertColumns, assertCurrent, restrictRows, sourceAllowed } from "./team";
+import { assertColumns, assertCurrent, restrictRows, sourceAllowed, teamScope } from "./team";
 
 export type Candidate = typeof candidates.$inferSelect;
 type Operation = typeof ops.$inferSelect;
 type Commit = typeof commits.$inferSelect;
-export async function activeModel(db: DbInstance, modelId: string, version?: number,summary?:(m:Model)=>boolean) {
+export async function activeModel(
+  db: DbInstance,
+  modelId: string,
+  version?: number,
+  summary?: (m: Model) => boolean,
+) {
   const space = getContextSpaceId();
   const [live] = await db
     .select({ body: ontVersions.body, version: ontVersions.version })
@@ -62,11 +67,20 @@ export async function activeModel(db: DbInstance, modelId: string, version?: num
     .where(and(eq(ontModels.id, modelId), eq(ontModels.space, space)));
   if (!live || (version !== undefined && live.version !== version))
     fail("需要当前发布版本，请重新抽取");
-  const result=summary?.(live.body)?await inspectSummary(db,modelId,live.body):await inspect(db,live.body);
-  const {rows,issues}=result;
+  const result = summary?.(live.body)
+    ? await inspectSummary(db, modelId, live.body)
+    : await inspect(db, live.body);
+  const { rows, issues } = result;
   if (issues.length) fail("需先修复已发布的数据映射");
   assertColumns(live.body);
-  return { ...live, rows: restrictRows(live.body, rows),validation:"validation" in result ? result.validation as import("./validation-index").Validation["validation"]:undefined };
+  return {
+    ...live,
+    rows: restrictRows(live.body, rows),
+    validation:
+      "validation" in result
+        ? (result.validation as import("./validation-index").Validation["validation"])
+        : undefined,
+  };
 }
 export async function sourceFor(db: DbInstance, modelId: string, source: string, lock = false) {
   const query = db
@@ -121,9 +135,27 @@ export async function visibleEvidence(
   modelId: string,
   budget = 100,
   signal?: AbortSignal,
+  retrieval?: { scope?: ReadonlySet<string>; candidate?: string; version: number },
 ) {
-  const { body, version, rows } = await activeModel(db, modelId);
+  const { body, version, rows } = await activeModel(db, modelId, retrieval?.version);
   const space = getContextSpaceId();
+  const allowed = teamScope()?.sources;
+  const within = retrieval?.scope
+    ? sql`exists (select 1 from jsonb_array_elements_text(${JSON.stringify([...retrieval.scope])}::jsonb) as wanted(value)
+    where wanted.value in (${candidates.claim}->>'subject',${candidates.claim}->>'object'))`
+    : undefined;
+  // Keep opposite statements about the same triple in the review set even
+  // when re-reading a single citation. Restrict before the 500-row budget.
+  const sameFact = retrieval?.candidate
+    ? sql`exists(select 1 from ont_candidates anchor
+    where anchor.id=${retrieval.candidate} and anchor.model_id=${modelId} and anchor.space_id=${space} and anchor.version=${version}
+    and anchor.status='approved'
+    and anchor.source_id in (select s.id from ont_sources s where s.model_id=${modelId} and s.space_id=${space} and s.disabled_at is null
+      and ${allowed && !allowed.includes("*") ? sql`s.id in (select jsonb_array_elements_text(${JSON.stringify(allowed)}::jsonb))` : sql`true`})
+    and anchor.claim->>'subject'=${candidates.claim}->>'subject'
+    and anchor.claim->>'predicate'=${candidates.claim}->>'predicate'
+    and anchor.claim->>'object'=${candidates.claim}->>'object')`
+    : undefined;
   const found = await db
     .select({ c: candidates, review: requests.status, assertion: ontAssertionSources.assertion })
     .from(candidates)
@@ -134,9 +166,13 @@ export async function visibleEvidence(
         eq(candidates.modelId, modelId),
         eq(candidates.space, space),
         eq(candidates.version, version),
+        within,
+        sameFact,
+        retrieval ? sql`${candidates.status}<>'rejected'` : undefined,
+        allowed && !allowed.includes("*") ? inArray(candidates.sourceId, allowed) : undefined,
       ),
     )
-    .orderBy(desc(candidates.createdAt))
+    .orderBy(desc(candidates.createdAt), desc(candidates.id))
     .limit(501);
   // Share only the fresh block within this request. Each excerpt still has its own hash and offsets.
   const cache = new Map<string, ReturnType<typeof readSegment>>();

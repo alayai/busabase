@@ -1,0 +1,8 @@
+﻿PASS RustFS Doc, polarity, ambiguous name, instruction, job replay, rejection, withdrawal, explicit CR, disabled source
+PASS Base profile, cancel, dependency, digest, limits, JSON/YAML round trip, native artifact 3058b048847012a1af34c9d3809312ee6db403b3413e4a3f11b8b212b7431588, three-way lock + ignore
+PASS HTTP fixture WeKnora graph, full chunk, hybrid, 403, wrong KB, contract error, restart, expired lease, in-flight cancellation, recheck + two proofs
+PASS Bridge quantity retained, duplicate FK deduplicated, 1/3 name match excluded, catalog add/remove + rerun
+PASS HTTP fixture Auto-Ontology scope, compilation, four connection combinations, PostgreSQL SELECT-only, composite FK, nulls, duplicates, masking and revoked permissions
+PASS Edge job runner, ambiguous candidate resolution, review then explicit approval
+PASS Edge native apply adds four concepts to draft only and preserves published digest
+PASS Edge evidence and discovery desktop + mobile, no client errors

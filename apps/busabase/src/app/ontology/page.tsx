@@ -916,7 +916,7 @@ function Workspace({ account }: { account?: Account }) {
                         {new Date(v.createdAt).toLocaleString()} · {v.reviewer}
                       </small>
                       <small title={v.digest}>
-                        本人确认 · {v.digest.slice(0, 10)}
+                        发布摘要 · {v.digest.slice(0, 10)}
                         {v.restoredFrom ? " · 恢复自 v" + v.restoredFrom : ""}
                       </small>
                       {v.body.attachments?.map((a) => (
@@ -928,6 +928,7 @@ function Workspace({ account }: { account?: Account }) {
                       <a href={"/dashboard/local/inbox/" + v.cr} rel="noreferrer" target="_blank">
                         审阅记录 ↗
                       </a>
+                      <AiHistory key={model.id+"-"+v.version} id={model.id} version={v.version}/>
                       <button
                         type="button"
                         disabled={locked || busy}
@@ -945,6 +946,7 @@ function Workspace({ account }: { account?: Account }) {
                     .map((d) => (
                       <p key={d.cr}>
                         {d.status === "abandoned" ? "已撤回" : "已退回"} · {d.reason}
+                        <br/><small>提交人 {d.submittedBy} · 操作人 {d.actor??"未记录"} · {d.updatedAt&&new Date(d.updatedAt).toLocaleString()} · {d.cr}</small>
                       </p>
                     ))}
                   <h3>校验记录</h3>

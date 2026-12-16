@@ -179,6 +179,7 @@ try {
         ...process.env,
         ONTOLOGY_LOCAL: "0",
         ONTOLOGY_TEAM: "1",
+        ONTOLOGY_AI_MODEL:"qwen2.5:3b",
         ONTOLOGY_ISSUER: issuer,
         ONTOLOGY_ORIGIN: origin,
         ONTOLOGY_CLIENT: "ontology",
@@ -242,9 +243,21 @@ try {
   async function prepare(actor, other, price) {
     const { id } = await actor.call("create", { name: "设备台账", draft });
     const { revision } = await actor.call("provision", { id, revision: 1 });
-    const { cr } = await actor.call("submit", { id, revision });
-    await actor.call("publish", { id, revision, cr }, 403);
-    await other.call("publish", { id, revision, cr });
+    const rejected = await actor.call("submit", { id, revision });
+    await actor.call("reject",{id,revision,cr:rejected.cr,message:"自审"},403);
+    await other.call("reject",{id,revision,cr:rejected.cr,message:"核实价格口径"});
+    const returned = await actor.call("get",{id});
+    const decision=returned.decisions.find(d=>d.cr===rejected.cr);
+    assert.ok(decision.actor&&decision.submittedBy&&decision.actor!==decision.submittedBy);
+    assert.equal(decision.reason,"核实价格口径");
+    const next=returned.model.revision;
+    const { cr } = await actor.call("submit", { id, revision:next });
+    await actor.call("publish", { id, revision:next, cr }, 403);
+    await other.call("publish", { id, revision:next, cr });
+    const published=await other.call("get",{id});
+    assert.equal(published.history[0].reviewer,decision.actor);
+    assert.equal(published.history[0].cr,cr);
+    assert.deepEqual(await other.call("ai-history",{id,version:1}),[]);
     const row = await actor.call("write", {
       id,
       concept: "equipment",
@@ -256,6 +269,12 @@ try {
   }
   const left = await prepare(a, b, 101),
     right = await prepare(d, e, 202);
+  // The directory contains the 100 most recent events per space. Verify the
+  // decision before the following access checks can push it off the page.
+  const approvals=await a.call("team-list");
+  assert.ok(approvals.events.some(x=>x.action==="publish"&&x.decision==="deny"));
+  assert.ok(approvals.events.some(x=>x.action==="reject"&&x.decision==="deny"));
+  pass("M11-09 two spaces: distinct submitter and rejection actor, resubmission and version reviewer verified");
   const model = { id: left.id };
   assert.deepEqual((await a.call("sources", model)).registry.map(x=>x.id),["directory-"+west]);
   assert.deepEqual((await d.call("sources", {id:right.id})).registry.map(x=>x.id),["directory-"+east]);
@@ -366,9 +385,15 @@ try {
     "T38/T46 queued task cancelled at checkpoint zero, prior attachment and source access denied after revocation, connection hub role boundary",
   );
   const plan = await c.call("query-plan", { ...model, question: "总价" });
+  const startQuery=await c.call("query-ask",{...model,question:"总价"});
+  const follow={question:"按编号分组",previous:{trace:startQuery.trace,signature:startQuery.signature}};
+  await a.call("query-plan",{...model,...follow},409);
+  await e.call("query-plan",{id:right.id,...follow},409);
   await a.call("team-grant", { ...r, denied: [left.row] });
   await c.call("get", model, 401);
   const renewed = await login(reader, west);
+  await renewed.call("query-plan",{...model,...follow},409);
+  pass("M12-09 rejects other actor, space and changed access revision");
   const maskedPage=await renewed.call("instance-page",instance);
   assert.equal(maskedPage.total,0);
   assert.equal(maskedPage.metrics.total,null);
@@ -389,10 +414,12 @@ try {
   pass("M9 paged rows and aggregates honor tenant, denied row and denied column grants");
   assert.ok(!JSON.stringify((await restricted.call("get", model)).live).includes("price"));
   await restricted.call("query-ask", { ...model, question: "总价" }, 403);
+  await restricted.call("query-plan",{...model,question:"总价",assist:true},403);
+  await d.call("query-plan",{...model,question:"总价",assist:true},404);
+  pass("M12 restricted column and other tenant rejected before assisted query planning");
   await a.call("team-grant", { ...r, revision: r.revision + 2, roles: [] });
   await restricted.call("list", {}, 401);
   const directory = await a.call("team-list");
-  assert.ok(directory.events.some((x) => x.action === "publish" && x.decision === "deny"));
   assert.ok(directory.events.some((x) => x.action === "team-grant"));
   await a.p.getByRole("button", { name: "成员与审计" }).click();
   await a.p.getByText("审计记录", { exact: true }).waitFor();

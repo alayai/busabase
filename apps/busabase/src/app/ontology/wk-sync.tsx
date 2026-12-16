@@ -229,6 +229,7 @@ export function KnowledgeSync({
 }
 
 type Preview = {
+  unavailable?: boolean;
   options: { key: string; document: string; chunk: string; start: number; revision: number }[];
   key?: string;
   pinned?: string;
@@ -300,7 +301,9 @@ function ImpactReview({
           </option>
         ))}
       </select>
-      {!preview.rows?.length ? (
+      {preview.unavailable ? (
+        <p role="alert">这条依据的原文或位置已失效，请重新同步并定位。你仍可从上方选择其他依据。</p>
+      ) : !preview.rows?.length ? (
         <p>没有能够定位到已采纳字段的规则，请重新核对原文。</p>
       ) : (
         <div style={{ overflowX: "auto" }}>
@@ -349,7 +352,7 @@ function ImpactReview({
       )}
       <button
         type="button"
-        disabled={!selected.length}
+        disabled={!selected.length || !preview.pinned}
         onClick={() =>
           perform(async () => {
             await request("wk-sync-apply", {

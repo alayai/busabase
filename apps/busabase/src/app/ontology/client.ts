@@ -43,7 +43,7 @@ export type Info = {
     id: string;
   }[];
   events: { cr: string; receipt: string; version: number }[];
-  decisions: { cr: string; reason: string | null; status: string }[];
+  decisions: { cr: string; reason: string | null; status: string;actor?:string|null;submittedBy?:string;updatedAt?:string }[];
   assets: { id: string; name: string; size: number; state: string; sha: string }[];
 };
 export async function request<T = unknown>(

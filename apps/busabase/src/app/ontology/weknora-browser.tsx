@@ -16,6 +16,8 @@ type Block = { id: string; index: number; revision: number; length: number; read
 type Page<T> = { page: number; total: number; more: boolean; items: T[] };
 export type VerifiedWindow = {
   text: string;
+  partialStart?: boolean;
+  partialEnd?: boolean;
   evidence: ModelEvidence;
   fingerprint: string;
   title?: string;

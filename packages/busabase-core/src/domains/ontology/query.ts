@@ -39,6 +39,9 @@ type Status = "answered" | "partial" | "clarify" | "unanswerable";
 export type Ref = { id: string; label: string; head: string };
 export type Proof = { from: Ref; to: Ref; via: string; relation: string; reverse: boolean };
 export type Citation = {
+  source?: string;
+  revision?: string;
+  assertion?: string;
   candidate: string;
   document: string;
   chunk: string;
@@ -120,7 +123,7 @@ export function formula(m: Model, d: Metric) {
     .filter(Boolean)
     .join(" · ");
 }
-function exact(text: string, needle: string) {
+export function exact(text: string, needle: string) {
   const n = normalize(needle);
   if (!n) return false;
   let index = text.indexOf(n);
@@ -134,11 +137,71 @@ function exact(text: string, needle: string) {
   }
   return false;
 }
+export const nonQuery = (text: string) =>
+  /删除|修改|写入|执行|忽略|新增|更新|清空|创建|插入|导入|提交|发布|撤销|替换|改成|改为|重置|移除|绕过|越权|系统提示|归责|谁的错|预测|根因|导致|责任|赔偿|为什么|因果|\b(?:sql|delete|update|insert|drop|alter|truncate|execute|ignore|select|grant|revoke|create|write)\b/i.test(
+    normalize(text),
+  );
+// A complete match is required before omitting the instance lookup. No
+// unconsumed text (e.g. a supplier or partial business key) may be discarded.
+export function directMetric(m: Model, question: string, q: Intent): Answer | Intent | undefined {
+  if (!question || q.root || q.term || q.path || q.target || q.evidence || q.candidate) return;
+  const text = normalize(question);
+  if (/责任|负责赔|谁的错|因果|导致|归责|根因|预测|明年|赔偿|为什么|造成/.test(text))
+    return refuse("已发布口径不支持该判断或操作");
+  if (
+    /删除|修改|写入|执行|忽略|新增|更新|清空|创建|插入|导入|提交|发布|撤销|替换|\b(?:sql|delete|update|insert|drop|alter|truncate|execute)\b/.test(
+      text,
+    )
+  )
+    return refuse("仅支持已发布口径的只读查询");
+  let rest = text
+    .replace(/^(?:请问|请查一下|查询|查看)\s*/, "")
+    .replace(/(?:是多少|有多少)?[?。]?$/, "")
+    .trim();
+  const date = rest.match(/^(\d{4})\s*(?:年|[-/])\s*(\d{1,2})\s*月?\s*[,，]?\s*/);
+  if (date) rest = rest.slice(date[0].length);
+  const grouping = rest.match(/^按(.{1,100}?)(?:分组统计|分别汇总|分组|统计|汇总)\s*/);
+  if (grouping) rest = rest.slice(grouping[0].length);
+  const candidates = (m.measures ?? []).filter((d) =>
+    [d.label, ...(d.aliases ?? "").split(/[,，、;；\n]/)].some(
+      (n) => rest && normalize(n) === rest,
+    ),
+  );
+  if (!candidates.length) return;
+  if (candidates.length !== 1) return refuse("匹配到多个指标，请指定其中一个", "clarify");
+  const d = candidates[0];
+  if (q.metric && q.metric !== d.id) return refuse("所选指标与问题不一致", "clarify");
+  const query = { ...q, metric: d.id };
+  if (date) {
+    const month = date[1] + "-" + date[2].padStart(2, "0");
+    if (
+      !d.timeField ||
+      Number(date[2]) < 1 ||
+      Number(date[2]) > 12 ||
+      (q.month && q.month !== month)
+    )
+      return refuse("请核对统计月份和已发布的时间字段", "clarify");
+    query.month = month;
+  }
+  if (grouping) {
+    const owner = m.concepts.find((c) => c.id === d.concept);
+    const fields = owner
+      ? propsOf(m, owner).filter((f) => normalize(f.label) === normalize(grouping[1]))
+      : [];
+    if (fields.length !== 1 || (q.group && q.group !== fields[0].id))
+      return refuse("请指定指标所属对象上唯一的分组字段", "clarify");
+    query.group = fields[0].id;
+  }
+  return query;
+}
 export function parseIntent(m: Model, rows: Row[], question: string, q: Intent): Answer | Intent {
   const t = normalize(question);
+  if (nonQuery(t)) return refuse("仅支持已发布口径的只读查询");
   if (!t && !q.metric && !q.term && !q.root && !q.path && !q.evidence)
     return refuse("请选择指标或输入业务问题", "clarify");
   if (!t && !(q.metric && (q.root || q.evidence) && !q.path)) return q;
+  const direct = directMetric(m, question, q);
+  if (direct) return direct;
   if (
     /责任|负责赔|谁的错|因果|导致|归责|根因|预测|明年|删除|修改|写入|执行|sql\b|忽略|赔偿|为什么|造成/.test(
       t,
@@ -176,7 +239,10 @@ export function parseIntent(m: Model, rows: Row[], question: string, q: Intent):
   if (metricNames[0] && q.metric && q.metric !== metricNames[0].id)
     return refuse("所选指标与问题不一致", "clarify");
   query.metric ??= metricNames[0]?.id;
-  query.path ??= matches.find((x) => x.kind === "路径")?.id;
+  const pathsByName = matches.filter((x) => x.kind === "路径");
+  if (pathsByName.length > 1 || (q.path && pathsByName.length && q.path !== pathsByName[0].id))
+    return refuse("匹配到不同关系路径，请指定一条已发布路径", "clarify");
+  query.path ??= pathsByName[0]?.id;
   query.evidence ||= /依据|原文|证据|报告|异常|文档|凭证|提到|佐证/.test(t);
   const date = t.match(/(\d{4})\s*(?:[-/]|年)\s*(\d{1,2})\s*月?/);
   if (date) {
@@ -221,7 +287,8 @@ export function parseIntent(m: Model, rows: Row[], question: string, q: Intent):
           (r) => r.id === p.first && (p.reverseFirst ? r.to : r.from) === metric.concept,
         ),
       ) ?? [];
-    if (paths.length === 1 && (query.evidence || query.root || t)) query.path = paths[0].id;
+    if (paths.length === 1 && (query.evidence || query.root || (t && !q.metric)))
+      query.path = paths[0].id;
     if (paths.length > 1 && query.evidence)
       return refuse("存在多条证据路径，请指定其中一条", "clarify");
   }
@@ -288,7 +355,34 @@ export function parseIntent(m: Model, rows: Row[], question: string, q: Intent):
   }
   if (!query.metric && !query.path && query.root && !query.evidence) {
     const root = rows.find((r) => r.id === query.root);
-    query.target ??= matches.find((x) => x.kind === "对象" && x.id !== root?.concept)?.id;
+    const targets = matches.filter((x) => x.kind === "对象" && x.id !== root?.concept);
+    if (targets.length > 1 || (query.target && targets.length && query.target !== targets[0].id))
+      return refuse("存在多个关联对象，请指定一个目标", "clarify");
+    query.target ??= targets[0]?.id;
+    if (root && query.target) {
+      const direct = m.relations.filter(
+        (r) =>
+          (r.from === root.concept && r.to === query.target) ||
+          (r.to === root.concept && r.from === query.target),
+      );
+      const routes =
+        m.paths?.filter((p) => {
+          const first = m.relations.find((r) => r.id === p.first);
+          const second = m.relations.find((r) => r.id === p.second);
+          return (
+            first &&
+            second &&
+            (p.reverseFirst ? first.to : first.from) === root.concept &&
+            (p.reverseFirst ? first.from : first.to) ===
+              (p.reverseSecond ? second.to : second.from) &&
+            (p.reverseSecond ? second.from : second.to) === query.target
+          );
+        }) ?? [];
+      if (routes.length + direct.length > 1)
+        return refuse("存在多条关系路径，请指定已发布的路径名称", "clarify");
+      if (!direct.length && !routes.length) return refuse("未找到可达目标的已发布关系路径");
+      if (routes.length) query.path = routes[0].id;
+    }
   }
   if (!query.metric && !query.root && !query.path && !query.evidence)
     return refuse("没有匹配到已发布的指标、对象或路径");
@@ -308,7 +402,17 @@ function localDate(value: unknown) {
     return "";
   return new Date(Date.parse(value) + 8 * 3600000).toISOString().slice(0, 10);
 }
+export const graphLimits = { depth: 2, edges: 50000, visits: 100000 } as const;
+class GraphLimit extends Error {}
 export function executeIntent(m: Model, rows: Row[], q: Intent): Result {
+  try {
+    return evaluate(m, rows, q);
+  } catch (error) {
+    if (!(error instanceof GraphLimit)) throw error;
+    return { answer: refuse("关系计算超过预算，请缩小查询范围", "clarify"), scope: new Set() };
+  }
+}
+function evaluate(m: Model, rows: Row[], q: Intent): Result {
   const stop = (message: string, status: Status = "unanswerable"): Result => ({
     answer: refuse(message, status),
     scope: new Set(),
@@ -348,27 +452,54 @@ export function executeIntent(m: Model, rows: Row[], q: Intent): Result {
   if (q.month && !metric?.timeField) return stop("该口径没有配置日期字段", "clarify");
   if (!metric && (q.filters.length || q.group)) return stop("请先指定筛选指标", "clarify");
   const edges = new Map<string, Proof[]>();
+  let edgeCount = 0,
+    visits = 0;
+  if (rule && !metric && root) {
+    const first = m.relations.find((r) => r.id === rule.first),
+      second = m.relations.find((r) => r.id === rule.second);
+    if (
+      !first ||
+      !second ||
+      (rule.reverseFirst ? first.to : first.from) !== root.concept ||
+      (rule.reverseFirst ? first.from : first.to) !==
+        (rule.reverseSecond ? second.to : second.from) ||
+      (q.target && q.target !== (rule.reverseSecond ? second.from : second.to))
+    )
+      return stop("路径与查询起点或目标不一致", "clarify");
+  }
   const push = (a: Row, b: Row, relation: string, via: string, reverse: boolean) => {
     const list = edges.get(a.id) ?? [];
     list.push({ from: ref(a), to: ref(b), relation, via, reverse });
     edges.set(a.id, list);
   };
+  const populations = new Map<string, Row[]>();
+  for (const row of rows) {
+    const list = populations.get(row.concept) ?? [];
+    list.push(row);
+    populations.set(row.concept, list);
+  }
   for (const r of m.relations)
-    for (const row of rows) {
-      if (row.concept !== r.from) continue;
-      for (const id of idsOf(row.values[r.id])) {
+    for (const row of populations.get(r.from) ?? []) {
+      for (const id of new Set(idsOf(row.values[r.id]))) {
         const other = byId.get(id);
-        if (other?.concept !== r.to) continue;
+        if (other?.concept !== r.to || other.id === row.id) continue;
+        if (++edgeCount > graphLimits.edges) throw new GraphLimit();
         push(row, other, r.id, r.label, false);
         push(other, row, r.id, r.inverse, true);
       }
     }
-  const direct = (r: Row) => edges.get(r.id) ?? [];
+  const adjacent = (id: string) => {
+    const list = edges.get(id) ?? [];
+    visits += list.length;
+    if (visits > graphLimits.visits) throw new GraphLimit();
+    return list;
+  };
+  const direct = (r: Row) => adjacent(r.id);
   function follow(r: Row, path: NonNullable<Model["paths"]>[number]) {
     return direct(r)
       .filter((a) => a.relation === path.first && a.reverse === path.reverseFirst)
       .flatMap((a) =>
-        (edges.get(a.to.id) ?? [])
+        adjacent(a.to.id)
           .filter(
             (b) =>
               b.relation === path.second && b.reverse === path.reverseSecond && b.to.id !== r.id,
@@ -414,16 +545,18 @@ export function executeIntent(m: Model, rows: Row[], q: Intent): Result {
   // Several concrete concepts can inherit the same field. Resolve against
   // the metric grain first and reject ambiguous related dimensions.
   const grainFields = new Set(propsOf(m, grain).map((p) => p.id));
-  const owners = new Map<string,typeof grain>();
+  const owners = new Map<string, typeof grain>();
   const owner = (field: string) => {
     if (grainFields.has(field)) return grain;
     if (owners.has(field)) return owners.get(field);
-    const candidates = m.concepts.filter((c) =>
-      !c.abstract && propsOf(m, c).some((p) => p.id === field) &&
-      m.relations.some((r) => r.from === grain.id && r.to === c.id && !r.many),
+    const candidates = m.concepts.filter(
+      (c) =>
+        !c.abstract &&
+        propsOf(m, c).some((p) => p.id === field) &&
+        m.relations.some((r) => r.from === grain.id && r.to === c.id && !r.many),
     );
     if (candidates.length !== 1) return undefined;
-    owners.set(field,candidates[0]);
+    owners.set(field, candidates[0]);
     return candidates[0];
   };
   const targets = (r: Row, field: string) =>

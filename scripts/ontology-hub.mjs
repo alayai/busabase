@@ -16,11 +16,16 @@ assert.equal(pg.host, "127.0.0.1:15432");
 assert.equal(s3.host, "127.0.0.1:19000");
 pg.pathname = "/ontology_test_mvp";
 s3.pathname = "/ontology-mvp-test";
-const build = readFileSync("apps/busabase/.next/BUILD_ID", "utf8").trim();
-assert.equal(
-  readFileSync("apps/busabase/.next/standalone/apps/busabase/.next/BUILD_ID", "utf8").trim(),
-  build,
-);
+const sidecar = process.env.BUSABASE_DESKTOP_DEV_SIDECAR === "1";
+const build = readFileSync(
+  "apps/busabase/" + (sidecar ? ".next-desktop" : ".next") + "/BUILD_ID",
+  "utf8",
+).trim();
+if (!sidecar)
+  assert.equal(
+    readFileSync("apps/busabase/.next/standalone/apps/busabase/.next/BUILD_ID", "utf8").trim(),
+    build,
+  );
 assert.equal(
   await fetch(base + "/ontology").then(
     () => true,
@@ -29,25 +34,32 @@ assert.equal(
   false,
   "QA port busy",
 );
-mkdirSync(".tmp/evidence/release", { recursive: true });
+const out = sidecar ? ".tmp/evidence/eight" : ".tmp/evidence/release";
+mkdirSync(out, { recursive: true });
 const fd = openSync(".tmp/qa-hub.log", "a");
-const app = spawn(process.execPath, ["server.js"], {
-  cwd: "apps/busabase/.next/standalone/apps/busabase",
-  windowsHide: true,
-  env: {
-    ...process.env,
-    PORT: "15439",
-    HOSTNAME: "127.0.0.1",
-    PG_DATABASE_URL: pg.href,
-    STORAGE_URL: s3.href,
-    ONTOLOGY_CONNECTION_KEY: randomUUID(),
-    ONTOLOGY_TEAM: "0",
-    ONTOLOGY_LOCAL: "1",
-    ONTOLOGY_READ_ONLY: "0",
-    ONTOLOGY_CONNECTIONS: "[]",
+const app = spawn(
+  process.execPath,
+  sidecar
+    ? ["../../node_modules/next/dist/bin/next", "start", "--hostname", "127.0.0.1", "-p", "15439"]
+    : ["server.js"],
+  {
+    cwd: sidecar ? "apps/busabase" : "apps/busabase/.next/standalone/apps/busabase",
+    windowsHide: true,
+    env: {
+      ...process.env,
+      PORT: "15439",
+      HOSTNAME: "127.0.0.1",
+      PG_DATABASE_URL: pg.href,
+      STORAGE_URL: s3.href,
+      ONTOLOGY_CONNECTION_KEY: randomUUID(),
+      ONTOLOGY_TEAM: "0",
+      ONTOLOGY_LOCAL: "1",
+      ONTOLOGY_READ_ONLY: "0",
+      ONTOLOGY_CONNECTIONS: "[]",
+    },
+    stdio: ["ignore", fd, fd],
   },
-  stdio: ["ignore", fd, fd],
-});
+);
 closeSync(fd);
 try {
   for (let n = 0; n < 60; n++) {
@@ -66,11 +78,50 @@ try {
   const yaml = parse(readFileSync("docs/ontology/examples/auto-native.yaml", "utf8"));
   yaml.data_layer.databases = yaml.data_layer.databases.slice(0, 1);
   const server = createServer(async (req, res) => {
-    if (req.url === "/api/v1/knowledge-bases/test") {
-      if (req.headers.authorization !== "Bearer " + wkKey || req.headers["x-tenant-id"] !== "17") {
+    if (req.url.startsWith("/api/v1/")) {
+      const path = req.url.split("?")[0];
+      const bearer = req.headers.authorization;
+      if (
+        !["Bearer " + wkKey, "Bearer list-only", "Bearer empty", "Bearer renewed"].includes(bearer) ||
+        (bearer === "Bearer list-only" && path.startsWith("/api/v1/chunks/")) ||
+        req.headers["x-tenant-id"] !== "17"
+      ) {
         res.writeHead(403).end();
         return;
       }
+      const doc = {
+        id: "sample",
+        knowledge_base_id: "test",
+        tenant_id: 17,
+        parse_status: "completed",
+        enable_status: "enabled",
+      };
+      const chunk = {
+        id: "block",
+        knowledge_id: "sample",
+        knowledge_base_id: "test",
+        tenant_id: 17,
+        chunk_index: 0,
+        is_enabled: true,
+        content_revision: 1,
+        content: "样例",
+      };
+      const ok = (data) =>
+        res.end(
+          JSON.stringify({
+            success: true,
+            data,
+            total: Array.isArray(data) ? data.length : undefined,
+          }),
+        );
+      if (path === "/api/v1/knowledge-bases/empty") return ok({id:"empty", tenant_id:17});
+      if (path === "/api/v1/knowledge-bases/empty/knowledge") return ok([]);
+      if (path === "/api/v1/knowledge-bases/test/knowledge")
+        return ok(bearer === "Bearer empty" ? [] : [doc]);
+      if (path === "/api/v1/knowledge/sample") return ok(doc);
+      if (path === "/api/v1/chunks/sample") return ok([chunk]);
+      if (path === "/api/v1/chunks/by-id/block") return ok(chunk);
+      if (path !== "/api/v1/knowledge-bases/test") return res.writeHead(404).end();
       res.end(
         JSON.stringify({
           success: true,
@@ -172,6 +223,24 @@ try {
     await add(wk, "文档测试", "test", true);
     await wk.getByRole("button", { name: "测试读取" }).click();
     await wk.getByText(/知识库可读.*图关闭/).waitFor();
+    const [saved] =
+      await db`select id,config from ont_sources where model_id=${id} and kind='weknora'`;
+    for (const replacement of ["wrong-test-key", "list-only", "empty"]) {
+      await wk.getByRole("button", { name: "更新凭据" }).click();
+      await wk.getByLabel("访问凭据").fill(replacement);
+      await wk.getByRole("button", { name: "保存连接" }).click();
+      await wk
+        .getByRole("alert")
+        .filter({ hasText: /无法读取|已保留原连接/ })
+        .waitFor();
+      const [after] = await db`select config from ont_sources where id=${saved.id}`;
+      assert.ok(after.config.sealed === saved.config.sealed);
+      await call("source-probe", { source: saved.id });
+      await p.reload();
+    }
+    console.log(
+      "PASS WeKnora rejected incorrect, list-only and unverifiable replacements without overwriting the key",
+    );
     await p.reload();
     await wk.getByRole("button", { name: "停用" }).click();
     await wk.getByRole("button", { name: "启用" }).waitFor();
@@ -201,6 +270,53 @@ try {
         .count(),
     );
     console.log("Encrypted storage, no returned secret, existing discovery workflow OK");
+    const connect = (scope, token) => call("source-connect", {
+      name: "文档验证", connection: {kind:"weknora",endpoint,scope,tenant:"17",auth:"bearer",token}
+    });
+    const renewed = await connect("test","renewed");
+    assert.equal(renewed.source,saved.id);
+    assert.equal(renewed.verifiedChunks,true);
+    const [changed] = await db`select config from ont_sources where id=${saved.id}`;
+    assert.ok(changed.config.sealed !== saved.config.sealed);
+    const empty = await connect("empty","empty");
+    assert.equal(empty.verifiedChunks,false);
+    console.log("PASS verified rotation and new empty knowledge base");
+
+    const auto = (await call("sources")).connections.find((s) => s.kind === "auto");
+    const jobs = [];
+    for (const state of ["queued", "running", "failed"]) {
+      const job = await call("ai-queue", {
+        source: auto.id,
+        revision: 1,
+        goal: "采购目录",
+        key: randomUUID(),
+        consent: true,
+      });
+      jobs.push(job.id);
+      if (state !== "queued")
+        await db`update ont_jobs set state=${state}, lease='fixture', lease_until=now()+interval '2 minutes' where id=${job.id} and model_id=${id}`;
+    }
+    const unrelated = await call("ai-queue", {
+      revision: 1,
+      goal: "独立建模",
+      key: randomUUID(),
+      consent: true,
+    });
+    await call("auto-connect", { source: auto.id, name: "切换数据库", database: "east" });
+    const cancelled =
+      await db`select state,lease,lease_until,input from ont_jobs where model_id=${id} and id in ${db(jobs)}`;
+    assert.equal(cancelled.length, 3);
+    assert.ok(
+      cancelled.every(
+        (j) => j.state === "cancelled" && !j.lease && !j.lease_until && !j.input.sealed,
+      ),
+    );
+    const [other] =
+      await db`select state,input from ont_jobs where model_id=${id} and id=${unrelated.id}`;
+    assert.ok(other.state === "queued" && other.input.sealed);
+    console.log(
+      "PASS database switch cancels queued, running and retryable jobs while preserving independent work",
+    );
 
     await p.goto(base + "/ontology");
     await p.getByRole("link", { name: "第三方集成", exact: true }).click();
@@ -209,7 +325,7 @@ try {
       .getByRole("button", { name: "添加连接" })
       .waitFor();
     writeFileSync(
-      ".tmp/evidence/release/hub.json",
+      out + "/hub.json",
       JSON.stringify(
         {
           build,
@@ -219,6 +335,9 @@ try {
           autoScope: "west",
           checks: [
             "credential rotation",
+            "WeKnora failed rotations preserve working credentials",
+            "verified rotation and empty library registration",
+            "source switch cancels dependent jobs only",
             "encrypted storage",
             "tenant selection",
             "disable and re-enable",

@@ -57,6 +57,8 @@ export type EvidenceMatch = {
 export type SuggestionBasis = {
   id: string;
   label: string;
+  rules?: { label: string; match: EvidenceMatch; status: "supported" | "conflict" }[];
+  dependencies?: {label:string;column:string}[];
   column?: string;
   matches: EvidenceMatch[];
   conflict?: string;
@@ -407,6 +409,7 @@ export function readModel(text: string, scope: string, expectedDatabase?: string
       id = hashId(scope, l.prop.id, r.prop.id);
     if (seen.has(id)) return;
     seen.add(id);
+    sourceMap[id] = JSON.stringify([sourceMap[l.prop.id], sourceMap[r.prop.id]]);
     model.relations.push(
       edge(
         id,

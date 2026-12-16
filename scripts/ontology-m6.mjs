@@ -343,9 +343,48 @@ try {
   await db`update ont_query_runs set expires_at=now()-interval '1 minute' where id=${expiry.trace}`;
   await execute(id, expiry, true);
   const pending = await plan(id, question);
+  assert.equal(pending.compiled.graph.depth, 2);
+  assert.deepEqual(pending.compiled.graph.hops, [
+    { relation: "parent", reverse: true },
+    { relation: "item", reverse: false },
+  ]);
+  assert.equal(pending.modelCalls, 0);
+  assert.ok(pending.compiled.steps.some((s) => s.operation === "aggregate"));
+  assert.ok(pending.compiled.parameters.some((p) => p.value === "2026-11"));
+  await call(
+    "query-execute",
+    { id, trace: pending.trace, signature: pending.signature, intent: { metric: "amount" } },
+    true,
+  );
   await execute(id, { ...pending, signature: "f".repeat(64) }, true);
   const done = await execute(id, pending);
+  assert.equal(done.compiledHash, pending.compiledHash);
+  assert.equal(done.receipt.engine, pending.engine);
+  assert.equal(done.receipt.paths, done.paths.length);
+  const [audit] = await db`select stats from ont_query_runs where id=${done.trace}`;
+  assert.deepEqual(audit.stats.receipt, done.receipt);
+  const altered = await plan(id, question);
+  await db`update ont_query_runs set stats=stats||'{"sqlMetric":true}'::jsonb where id=${altered.trace}`;
+  await execute(id, altered, true);
+  pass(
+    "M12-03 compiled steps, parameters, signed engine, immutable execution request and matching audit receipt",
+  );
   assert.equal(done.value, 1500);
+  const previous = { trace: done.trace, signature: done.signature };
+  const december = await call("query-plan", { id, question: "那12月呢？", previous });
+  assert.equal(december.plan.month, "2026-12");
+  assert.equal(december.plan.root, done.plan.root);
+  assert.equal(december.plan.metric, done.plan.metric);
+  assert.equal((await execute(id, december)).minor, 60000);
+  await call(
+    "query-plan",
+    { id, question: "12月呢", previous: { ...previous, signature: "b".repeat(64) } },
+    true,
+  );
+  await call("query-plan", { id: m.id, question: "12月呢", previous }, true);
+  pass(
+    "M12-09 signed follow-up preserved year, root and metric, rejected wrong signature and model",
+  );
   await execute(id, pending, true);
   const pre = await plan(id, question);
   const { doc } = await call("doc-create", { id, name: "D1", data: data.documents[0].text });
@@ -428,6 +467,7 @@ try {
     values: { parent: null },
   });
   await execute(id, old, true);
+  await call("query-plan", { id, question: "12月呢", previous }, true);
   assert.equal((await ask(id, "S01 供货明细")).count, 5);
   await write(id, "orders", {
     order: "PO7",
@@ -439,11 +479,22 @@ try {
   });
   assert.equal((await ask(id, question)).minor, 200000);
   const version = await plan(id, question);
+  const beforeVersion = await ask(id, question);
   const draft = state.model.draft;
   draft.measures[0].unit = "元";
   const revised = await call("save", { id, revision: state.model.revision, draft });
   await publish(id, revised.revision);
   await execute(id, version, true);
+  await call(
+    "query-plan",
+    {
+      id,
+      question: "12月呢",
+      previous: { trace: beforeVersion.trace, signature: beforeVersion.signature },
+    },
+    true,
+  );
+  pass("M12-09 old data watermark and old publication cannot be reused");
   assert.equal((await call("query-catalog", { id })).metrics[0].certified, false);
   pass(
     "T32/T33/T34 source removal, missing proof, liability refused, old record head + version rejected, removed edge no longer derives, same-value orders counted, certification reset",

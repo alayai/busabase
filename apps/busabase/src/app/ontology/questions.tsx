@@ -1,6 +1,7 @@
 "use client";
 import { type Filter, type Metric, type Model, propsOf, uid } from "busabase-core/ontology/model";
 import { type Answer, formula, type Intent, reference } from "busabase-core/ontology/query";
+import type {ReadPlan,readReceipt} from "busabase-core/ontology/read-plan";
 import {
   ArrowRight,
   BookOpen,
@@ -19,9 +20,10 @@ import {InstancePicker} from "./instance-picker";
 import "./questions.css";
 
 type Props = { info: Info; draft: Model; locked: boolean; change: (m: Model) => void };
-type Plan = { trace: string; signature: string; expires: string; version: number; plan: Intent; engine:"postgres"|"model";planHash:string };
-type Reply = Answer & Partial<Plan> & { elapsed?: number; readAt?: string; watermark?: string };
+type Plan = { trace: string; signature: string; expires: string; version: number; plan: Intent; engine:"postgres"|"model";planHash:string;compiled:ReadPlan;compiledHash:string;parser:string;modelCalls:number;matched?:string };
+type Reply = Answer & Partial<Plan> & { elapsed?: number; readAt?: string; watermark?: string;receipt?:ReturnType<typeof readReceipt> };
 type Catalog = {
+  parserModel?:string|null;
   metrics: { id: string; label: string; formula: string; certified: boolean; test?: string }[];
 };
 const status = {
@@ -408,6 +410,8 @@ export function Questions(props: Props) {
     { id, active } = info.model,
     m = info.history.find((x) => x.version === active)?.body;
   const [edit, toggle] = useState(!m),
+    [follow,setFollow]=useState(""),
+    [assist,setAssist]=useState(false),
     [question, type] = useState(""),
     [metric, choose] = useState(""),
     [root, locate] = useState(""),
@@ -427,6 +431,7 @@ export function Questions(props: Props) {
     [quote, read] = useState("");
   const controller = useRef<AbortController | null>(null);
   useEffect(() => {
+    setAssist(false);
     if (active)
       request<Catalog>("query-catalog", { id })
         .then(list)
@@ -441,6 +446,7 @@ export function Questions(props: Props) {
     )),
   );
   const clear = () => {
+    setFollow("");
     stage(undefined);
     show(undefined);
     warn("");
@@ -465,6 +471,7 @@ export function Questions(props: Props) {
     clear();
     const r = await send("query-plan", {
       question,
+      assist:assist&&catalog?.parserModel?true:undefined,
       intent: {
         metric: metric || undefined,
         root: selected || undefined,
@@ -481,7 +488,10 @@ export function Questions(props: Props) {
   };
   const run = async () => {
     if (!plan) return;
-    show(await send("query-execute", { trace: plan.trace, signature: plan.signature }));
+    const result=await send("query-execute", { trace: plan.trace, signature: plan.signature });
+    if(result&&(result.trace!==plan.trace||result.version!==plan.version||result.compiledHash!==plan.compiledHash||result.engine!==plan.engine||result.planHash!==plan.planHash)){
+      warn("执行回执与计划不一致，请重新规划");
+    }else show(result);
     stage(undefined);
   };
   const cert = async () => {
@@ -536,9 +546,13 @@ export function Questions(props: Props) {
                     rows={2}
                     maxLength={500}
                     value={question}
-                    onChange={(e) => type(e.target.value)}
+                    onChange={(e) => {type(e.target.value);setAssist(false)}}
                   />
                 </label>
+                {catalog?.parserModel&&<label className="on-check">
+                  <input type="checkbox" checked={assist} disabled={!question.trim()} onChange={e=>setAssist(e.target.checked)}/>
+                  使用本机 AI 理解本次问题（{catalog.parserModel}），仅发送问题和已发布的候选术语
+                </label>}
                 <div className="oq-form">
                   <label>
                     指标
@@ -622,24 +636,19 @@ export function Questions(props: Props) {
               {plan && (
                 <div className="oq-block">
                   <h3>只读计划 · v{plan.version}</h3>
+                  <p>问题解析 · {plan.modelCalls?"Ollama "+plan.parser+" · "+plan.matched:plan.parser==="follow-up"?"沿用上次查询并核实变更":"本地规则"}</p>
                   <p>Text to QL · {plan.engine==="postgres"?"PostgreSQL 指标聚合":"本体查询引擎"}{plan.plan.evidence?" · 核验已批准文档证据":""}</p>
+                  <ol aria-label="只读执行步骤">
+                    {plan.compiled.steps.map(s=><li key={s.operation}>{s.description}</li>)}
+                  </ol>
+                  {plan.compiled.graph&&<small>关系范围 · 最多 {plan.compiled.graph.depth} 跳 · 最多 {plan.compiled.graph.edges} 条边 · 最多 {plan.compiled.graph.visits} 次访问</small>}
+                  {plan.compiled.parameters.map((p,i)=><p key={p.label+i}>{p.label} · {p.value}</p>)}
                   <details>
                     <summary>查看结构化查询计划</summary>
-                    <pre className="oq-intent">{JSON.stringify(plan.plan,null,2)}</pre>
+                    <pre className="oq-intent">{JSON.stringify({intent:plan.plan,...plan.compiled},null,2)}</pre>
                     <small style={{overflowWrap:"anywhere"}}>计划摘要 {plan.planHash}</small>
+                    <p style={{overflowWrap:"anywhere"}}>编译摘要 {plan.compiledHash}</p>
                   </details>
-                  <p>
-                    {catalog?.metrics.find((x) => x.id === plan.plan.metric)?.formula ??
-                      "术语与实例查询"}
-                  </p>
-                  <p>
-                    {plan.plan.month}{" "}
-                    {info.live.rows
-                      .filter((r) => r.id === plan.plan.root)
-                      .map((r) => reference(m, r).label)}{" "}
-                    {m.paths?.find((p) => p.id === plan.plan.path)?.label}{" "}
-                    {plan.plan.evidence && "· 回查原文"}
-                  </p>
                   <small>
                     有效至 {new Date(plan.expires).toLocaleTimeString()} · {plan.trace}
                   </small>
@@ -670,6 +679,7 @@ export function Questions(props: Props) {
                 <div className="oq-block" aria-live="polite">
                   <span className="on-badge">{status[answer.status]}</span>{" "}
                   <strong>{answer.message}</strong>
+                  {!!answer.modelCalls&&<p>问题解析 · Ollama {answer.parser} · {answer.modelCalls} 次</p>}
                   {answer.plan?.evidence && answer.citations && (
                     <div className="oq-evidence-count">
                       已核验的文档引用 {answer.citations.length} 条
@@ -677,6 +687,11 @@ export function Questions(props: Props) {
                     </div>
                   )}
                   {answer.engine&&<p>执行引擎 · {answer.engine==="postgres"?"PostgreSQL 指标聚合":"本体查询引擎"}</p>}
+                  {answer.receipt&&<details style={{overflowWrap:"anywhere"}}>
+                    <summary>执行回执 · v{answer.version} · {answer.elapsed} 毫秒</summary>
+                    <p>返回 {answer.receipt.returned} 条记录 · {answer.receipt.paths} 条关系路径 · {answer.receipt.citations} 条引用 · {answer.receipt.groups} 个分组{answer.receipt.truncated?" · 结果已截断":""}</p>
+                    <p>查询编号 {answer.trace}</p><p>编译摘要 {answer.compiledHash}</p>
+                  </details>}
                   {typeof answer.value === "number" && (
                     <div className="oq-value">
                       {metricDef?.fn === "ratio"
@@ -726,7 +741,12 @@ export function Questions(props: Props) {
                   {(answer.count ?? 0) > (answer.plan?.offset ?? 0) + 100 && (
                     <button
                       type="button"
-                      onClick={() => planQuery(root, (answer.plan?.offset ?? 0) + 100)}
+                      onClick={async()=>{
+                        if(!answer.plan)return;
+                        const r=await send("query-plan",{intent:{...answer.plan,offset:answer.plan.offset+100}});
+                        if(r?.signature){clear();stage(r as Plan)}
+                        else if(r)warn(r.message);
+                      }}
                     >
                       下一页
                     </button>
@@ -755,13 +775,13 @@ export function Questions(props: Props) {
                             intent: { candidate: x.candidate, evidence: true },
                           });
                           const found = fresh?.citations?.find((c) => c.candidate === x.candidate);
-                          if (!found) {
+                          if (!found||fresh?.version!==answer.version||found.hash!==x.hash||found.source!==x.source||found.revision!==x.revision||found.start!==x.start||found.end!==x.end||found.assertion!==x.assertion||found.conflict!==x.conflict) {
                             show(undefined);
                             warn("证据已失效，请重新查询");
                             return;
                           }
                           read(
-                            found.document +
+                            "修订 "+found.revision+" · "+found.document +
                               " / " +
                               found.chunk +
                               " [" +
@@ -779,6 +799,18 @@ export function Questions(props: Props) {
                     </div>
                   ))}
                   {quote && <blockquote>{quote}</blockquote>}
+                  {answer.trace&&answer.signature&&["answered","partial"].includes(answer.status)&&!answer.plan?.term&&(
+                    <div className="oq-bar">
+                      <label>基于此结果追问
+                        <input value={follow} maxLength={500} disabled={busy} placeholder="例如按行号分组、12月呢、补充证据" onChange={e=>setFollow(e.target.value)}/>
+                      </label>
+                      <button type="button" disabled={busy||!follow.trim()} onClick={async()=>{
+                        const r=await send("query-plan",{question:follow,previous:{trace:answer.trace,signature:answer.signature}});
+                        if(r?.signature){clear();stage(r as Plan);setAssist(false)}
+                        else if(r)warn(r.message);
+                      }}>生成追问计划</button>
+                    </div>
+                  )}
                   {typeof answer.value === "number" && answer.status === "answered" && (
                     <div className="oq-bar">
                       <label>

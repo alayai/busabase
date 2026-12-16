@@ -4,7 +4,7 @@ import type { DbInstance } from "../../db";
 import { sourceFor } from "./assertions";
 import { evidenceWindow } from "./ai";
 import { references } from "./ai-evidence";
-import { hash, unavailable } from "./connectors";
+import { hash, SourceError, unavailable } from "./connectors";
 import { compareModels, applySelection } from "./discovery";
 import type { Owner } from "./extraction";
 import { fail } from "./merge";
@@ -44,16 +44,19 @@ export async function reviewImpact(
         eq(ontImports.modelId, modelId),
         eq(ontImports.status, "applied"),
         sql`${ontImports.source} like 'ai/%'`,
-        sql`(${ontImports.report}->'ai'->'documents' @> ${JSON.stringify([{ source }])}::jsonb or ${ontImports.report}->'ai'->'evidence'->>'source'=${source})`,
       ),
     )
     .orderBy(desc(ontImports.revision));
-  const seen = new Set<string>();
+  // Newest first, including later decisions from a different library. Only
+  // a full replacement shadows every older field. Expose this source only.
+  const latest = new Map<string, number>();
   const candidates = runs.flatMap((run) => {
     const ai = run.report.ai;
     if (!ai?.applied) return [];
-    const paths = ai.applied.paths.filter((p) => !seen.has(p.split("/")[0]));
-    for (const p of ai.applied.paths) seen.add(p.split("/")[0]);
+    const paths = ai.applied.paths.filter(
+      (p) => !latest.has(p) && !latest.has(p.split("/")[0] + "/*"),
+    );
+    for (const path of paths) latest.set(path, run.revision);
     if (!paths.length) return [];
     return references(ai).flatMap((ref, index) => {
       if (ref.source !== source) return [];
@@ -92,17 +95,43 @@ export async function reviewImpact(
   );
   const [catalog] = await db.select().from(ontCatalogs).where(scope);
   if (!catalog) fail("缺少已采纳的基线");
-  const window = block?.ready ? await evidenceWindow(db, modelId, ref) : undefined;
+  let window: Awaited<ReturnType<typeof evidenceWindow>> | undefined;
+  if (block?.ready) {
+    try {
+      window = await evidenceWindow(db, modelId, ref);
+    } catch (error) {
+      // A shortened or inactive document must not hide the selector for the
+      // other candidates. Permission errors and all writes still fail closed.
+      if (
+        q.action !== "wk-sync-impact" ||
+        !(error instanceof SourceError) ||
+        !["DOCUMENT_REQUIRED", "DOCUMENT_INACTIVE", "BAD_CONTRACT"].includes(error.code)
+      )
+        throw error;
+      return { options, key, rows: [], unavailable: true };
+    }
+  }
   if (
     window &&
     (window.evidence.digest !== block?.digest ||
       window.evidence.revision !== String(block?.revision))
-  )
+  ) {
+    if (q.action === "wk-sync-impact") return { options, key, rows: [], unavailable: true };
     return unavailable("EVIDENCE_CHANGED");
+  }
+  const superseded = new Set(
+    [...latest].filter(([, revision]) => revision > run.revision).map(([path]) => path),
+  );
   const report = { ...run.report, ai: { ...ai, applied: { ...ai.applied!, paths } } };
   const plan = impactPlan(
     item.draft,
-    { report, baseline: catalog.baseline, locks: catalog.locks, ignored: catalog.ignored },
+    {
+      report,
+      baseline: catalog.baseline,
+      locks: catalog.locks,
+      ignored: catalog.ignored,
+      superseded,
+    },
     {
       document: ref.document,
       chunk: ref.chunk,

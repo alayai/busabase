@@ -1194,6 +1194,8 @@ function Discovery({ info, dirty, perform, reload, busy, data,notice }: Shared) 
           {!report.blocked && (
             <>
               <h3>三方比较 · {preview.changes.length} 项</h3>
+              {report.ai&&report.model.concepts.filter(c=>c.props.filter(p=>p.key).length>1).map(c=>
+                <p key={c.id}>{c.label} · 复合业务键需完整采纳 · {c.props.filter(p=>p.key).map(p=>p.label).join(" + ")}</p>)}
               {!preview.changes.length ? (
                 <p>没有新增或修改，草稿保持不变。</p>
               ) : (

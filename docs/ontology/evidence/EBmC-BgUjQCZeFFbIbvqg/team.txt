@@ -1,0 +1,10 @@
+﻿PASS Keycloak 26.4.7 authorization code + PKCE, Edge five independent sessions, three accounts, two spaces, anonymous request denied
+PASS M11-09 two spaces: distinct submitter and rejection actor, resubmission and version reviewer verified
+PASS P0/P1 workspace connector isolation, export policy and draft projection in Edge
+PASS T36/T37/T46 self approval blocked, independent publish, same business key isolated, scoped totals 101 and 202, attachment + export policy
+PASS M9 team worker does not borrow cross-space identity, authorized owner advances the checkpoint
+PASS M11 document, chunk, preview and adoption recheck denied for reader and source-restricted modeler
+PASS M9/M10 reader and source-restricted roles denied; reviewer can inspect history but cannot generate
+PASS T38/T46 queued task cancelled at checkpoint zero, prior attachment and source access denied after revocation, connection hub role boundary
+PASS M9 paged rows and aggregates honor tenant, denied row and denied column grants
+PASS T38 row + column exclusion, revision invalidation, grant audit, logout, role withdrawal and expired session
