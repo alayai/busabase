@@ -23,7 +23,22 @@ function mapping(s: SourceRow, m: Model) {
   if (config.kind !== "postgres" || /^(pg_|information_schema$)/i.test(config.schema))
     return unavailable("SCOPE_DENIED");
   const p = resolveProfile(config);
-  const tables = p.queryTables?.filter((t) => t.schema === config.schema && t.model === s.modelId);
+  const grant = Array.isArray(s.config.columns) ? new Set(s.config.columns) : null;
+  const tables = p.queryTables
+    ?.filter((t) => t.schema === config.schema && t.model === s.modelId)
+    .filter((t) => !grant || Object.keys(t.fields).some((k) => grant.has(t.concept + "/" + k)))
+    .map((t) => {
+      const fields = Object.fromEntries(
+        Object.entries(t.fields).filter(([k]) => !grant || grant.has(t.concept + "/" + k)),
+      );
+      const blocked = Object.entries(t.fields)
+        .filter(([k]) => grant && !grant.has(t.concept + "/" + k))
+        .map(([, col]) => col);
+      const links = Object.fromEntries(
+        Object.entries(t.links).filter(([, cols]) => !cols.some((col) => blocked.includes(col))),
+      );
+      return { ...t, fields, links };
+    });
   if (!tables?.length || new Set(tables.map((t) => t.concept)).size !== tables.length)
     return unavailable("SCOPE_DENIED");
   for (const t of tables) {
@@ -32,9 +47,9 @@ function mapping(s: SourceRow, m: Model) {
     const fields = propsOf(m, c);
     if (
       !fields.some((f) => f.key) ||
-      fields.length !== Object.keys(t.fields).length ||
-      fields.some((f) => !Object.hasOwn(t.fields, f.id)) ||
-      new Set(Object.values(t.fields)).size !== fields.length
+      Object.keys(t.fields).some((k) => !fields.some((f) => f.id === k)) ||
+      fields.some((f) => (f.key || f.required) && !Object.hasOwn(t.fields, f.id)) ||
+      new Set(Object.values(t.fields)).size !== Object.keys(t.fields).length
     )
       return unavailable("EXTERNAL_MAPPING");
     for (const [id, cols] of Object.entries(t.links)) {
@@ -52,6 +67,12 @@ function mapping(s: SourceRow, m: Model) {
     )
       return unavailable("SCOPE_DENIED");
   }
+  const included = new Set(tables.map((t) => t.concept));
+  for (const t of tables)
+    for (const rid of Object.keys(t.links)) {
+      const target = m.relations.find((r) => r.id === rid)?.to;
+      if (target && !included.has(target) && grant) delete t.links[rid];
+    }
   return { p, tables };
 }
 export async function externalChoices(db: DbInstance, id: string, m: Model) {
@@ -143,31 +164,39 @@ async function readFeed(
         );
         const filters = t.where.map((w) => sql`and ${sql(w.column)}::text=${w.equals}`);
         const predicate = filters.length ? sql`${filters}` : sql``;
-        const data =
-          await sql`select ${projection} from ${sql(t.schema)}.${sql(t.table)} where true ${predicate} limit 5001`;
-        count += data.length;
-        if (data.length > 5000 || count > 25000) return unavailable("PROFILE_LIMIT");
         const concept = m.concepts.find((c) => c.id === t.concept)!;
         const props = propsOf(m, concept);
-        const rows = data.map((record) => {
-          const get = (column: string) => record["f" + cols.indexOf(column)];
-          const values = Object.fromEntries(
-            props.map((f) => {
-              const v = get(t.fields[f.id]);
-              if (typeof v === "string" && v.length > 4096) return unavailable("PROFILE_LIMIT");
-              return [
-                f.id,
-                f.kind === "checkbox" && (v === "true" || v === "false") ? v === "true" : v,
-              ];
+        const rows: Feed["tables"][number]["rows"] = [];
+        const keys = props.filter((f) => f.key).map((f) => t.fields[f.id]);
+        const stream =
+          sql`select ${projection} from ${sql(t.schema)}.${sql(t.table)} where true ${predicate} order by ${sql(keys)} limit 50001`.cursor(
+            500,
+          );
+        for await (const data of stream) {
+          abort.throwIfAborted();
+          count += data.length;
+          if (count > 50000) return unavailable("PROFILE_LIMIT");
+          await assertCurrent();
+          rows.push(
+            ...data.map((record) => {
+              const get = (column: string) => record["f" + cols.indexOf(column)];
+              const values = Object.fromEntries(
+                props.map((f) => {
+                  const v = Object.hasOwn(t.fields, f.id) ? get(t.fields[f.id]) : null;
+                  if (typeof v === "string" && v.length > 4096) return unavailable("PROFILE_LIMIT");
+                  return [
+                    f.id,
+                    f.kind === "checkbox" && (v === "true" || v === "false") ? v === "true" : v,
+                  ];
+                }),
+              );
+              const links = Object.fromEntries(
+                Object.entries(t.links).map(([k, cols]) => [k, cols.map(get)]),
+              );
+              return { values, links };
             }),
           );
-          const links = Object.fromEntries(
-            Object.entries(t.links).map(([k, cols]) => [k, cols.map(get)]),
-          );
-          return { values, links };
-        });
-        const order = new Map(rows.map((r) => [r, hash(r)]));
-        rows.sort((a, b) => order.get(a)!.localeCompare(order.get(b)!));
+        }
         feed.tables.push({ concept: t.concept, rows });
       }
     });
@@ -205,6 +234,7 @@ export async function externalSnapshot(
   }
   await assertCurrent();
   try {
+    for (const feed of feeds) if (!feed.tables.length) return unavailable("SCOPE_DENIED");
     const merged = fuse(m, local, feeds, selection.workspace);
     return {
       ...merged,

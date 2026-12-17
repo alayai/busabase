@@ -179,6 +179,18 @@ export async function scaleRun({ pg, post, seed, token, out, pass, url, source }
       await p.getByText("S0-19999", { exact: true }).click();
       await p.getByText(/流转到 → 工序1 · S1-19999/).waitFor();
       await p.getByText(/源自 → 工序4 · S4-19999/).waitFor();
+      await p.getByRole("button", { name: "关系图谱", exact: true }).click();
+      await p.getByLabel("搜索图谱").fill("S0-19999");
+      await p.getByLabel("图谱起点").selectOption(prefix + "r19999");
+      await p.getByLabel("展开层数").selectOption("3");
+      await p.waitForFunction(
+        () => document.querySelectorAll(".ox-map .react-flow__node").length > 0,
+      );
+      assert.ok((await p.locator(".ox-map .react-flow__node").count()) <= 60);
+      await p.getByText(/仅展示部分结果，画布最多显示 60 个节点/).waitFor();
+      assert.ok((await p.locator(".ox-map .react-flow__edge").count()) <= 120);
+      await p.getByLabel("展开方向").selectOption("out");
+      await p.getByLabel("展开方向").selectOption("both");
     });
     await p.screenshot({ path: out + "08-scale.png", fullPage: true });
     assert.deepEqual(errors, []);

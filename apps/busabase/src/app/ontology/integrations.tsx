@@ -22,9 +22,10 @@ type Job = {
   until: string | null;
 };
 type Sources = {
+  inference?:{id:string;provider:string;model:string;host:string;receiver:string}[];
   aiModel:string|null;
   docs: { id: string; name: string }[];
-  connections: { id: string; name: string; kind: string; disabled: boolean; ready: boolean; databaseName?: string }[];
+  connections: { id: string; name: string; kind: string; disabled: boolean; ready: boolean; databaseName?: string;queryOnly?:boolean }[];
   registry: { id: string; kind: string; configured: boolean; scopes: string[] }[];
   jobs: Job[];
 };
@@ -144,6 +145,22 @@ const kinds: Record<string, string> = {
   auto: "Auto-Ontology",
   postgres: "PostgreSQL",
 };
+type PgAccess={choices:{concept:string;name:string;fields:{key:string;column:string}[]}[];selected:string[]};
+function PgGrant({id,source,perform,notice}:{id:string;source:string;perform:Shared["perform"];notice:Shared["notice"]}){
+  const [data,set]=useState<PgAccess>();
+  return <details onToggle={e=>{if(e.currentTarget.open)void perform(async()=>set(await request<PgAccess>("pg-controls",{id,source})))}}>
+    <summary>管理表列授权</summary>
+    {data&&<>
+      <p>取消整表全部列即可停止读取。业务键和必填字段缺失时暂停来源。</p>
+      {data.choices.map(t=><fieldset key={t.concept}>
+        <legend>{t.name}</legend>
+        <label className="on-check"><input type="checkbox" checked={t.fields.every(f=>data.selected.includes(f.key))} onChange={e=>set({...data,selected:e.target.checked?[...new Set([...data.selected,...t.fields.map(f=>f.key)])]:data.selected.filter(k=>!t.fields.some(f=>f.key===k))})}/>整表 {t.name}</label>
+        {t.fields.map(f=><label className="on-check" key={f.key}><input type="checkbox" checked={data.selected.includes(f.key)} onChange={()=>set({...data,selected:toggle(data.selected,f.key)})}/>{t.name}.{f.column}</label>)}
+      </fieldset>)}
+      <button type="button" onClick={()=>perform(async()=>{set(await request<PgAccess>("pg-grant",{id,source,columns:data.selected}));notice("已更新查询授权，请重新生成查询计划")})}>保存表列范围</button>
+    </>}
+  </details>
+}
 export function Integrations(props: Props) {
   const [data, set] = useState<Sources>(),
     [busy, wait] = useState(false),
@@ -241,6 +258,7 @@ function SourcePanel({ data, info, discovery, perform, refresh, notice, busy, ca
           .map((c) => (
             <div key={c.id} className="oi-source">
               <strong>{c.name}</strong>
+              {c.queryOnly&&data.registry.length>0&&<PgGrant id={id} source={c.id} perform={perform} notice={notice}/>}
               <p>
                 {kinds[c.kind]} {c.databaseName} · {c.disabled ? "已停用" : c.ready ? "已配置" : "授权或配置不可用"}
               </p>
@@ -985,6 +1003,10 @@ function Discovery({ info, dirty, perform, reload, busy, data,notice }: Shared) 
   const [reviewed,review]=useState<string[]>([]);
   const [ai, enableAi] = useState(false);
   const [paired, pair]=useState("");
+  const [extras,include]=useState<string[]>([]);
+  const [inference,selectEngine]=useState("");
+  const [reuse,correct]=useState(false);
+  const engine=data.inference?.find(x=>x.id===inference);
   const { id, revision, pending } = info.model;
   const [bases, setBases] = useState<string[]>([]),
     [source, choose] = useState("base"),
@@ -994,7 +1016,7 @@ function Discovery({ info, dirty, perform, reload, busy, data,notice }: Shared) 
     [selected, select] = useState<string[]>([]),
     [locks, lock] = useState<string[]>([]),
     [ignored, ignore] = useState<string[]>([]);
-  const remote = data.connections.filter((x) => x.ready && !x.disabled && ["postgres", "auto"].includes(x.kind));
+  const remote = data.connections.filter((x) => x.ready && !x.disabled && !x.queryOnly && ["postgres", "auto"].includes(x.kind));
   const catalogs=remote.filter(c=>c.kind==="auto");
   const libraries=data.connections.filter(c=>c.kind==="weknora"&&c.ready&&!c.disabled);
   const ready =
@@ -1006,8 +1028,10 @@ function Discovery({ info, dirty, perform, reload, busy, data,notice }: Shared) 
   const open=(r:Run)=>{
     set(r);select([]);review([]);lock(r.locks);ignore(r.ignored);setReason("");
   };
-  const scan = (input?:object,queued=false) =>
+  const additional=remote.some(r=>r.id===source)?extras.filter(k=>k!==source&&remote.some(x=>x.id===k)):[];
+  const scan = (payload?:object,queued=false) =>
     perform(async () => {
+      const input=ai?{...payload,inference:inference||undefined,receiver:engine?.receiver,extraCatalogs:additional,useCorrections:reuse}:payload;
       if(ai&&queued){
         await request("ai-queue",{id,revision,key:crypto.randomUUID(),...input,...(source==="base"?{bases}:source==="none"?{}:{source})});
         enableAi(false);pair("");choose("base");setBases([]);
@@ -1111,7 +1135,17 @@ function Discovery({ info, dirty, perform, reload, busy, data,notice }: Shared) 
                 <p>支持 new-ontology/v1 与 Auto-Ontology 原生 YAML。Ossie 仅做识别与损失报告。</p>
               </>
             )}
-            {ai ? <AiOptions scope={JSON.stringify([id,source,bases,data.aiModel])} id={id} model={data.aiModel} connections={data.connections}
+            {ai&&<>
+              {remote.some(x=>x.id===source)&&remote.filter(r=>r.id!==source).map(r=><label className="on-check" key={r.id}>
+                <input type="checkbox" checked={additional.includes(r.id)} disabled={!additional.includes(r.id)&&additional.length>=2} onChange={()=>include(toggle(additional,r.id))}/>附加目录 · {r.name}
+              </label>)}
+              {!!data.inference?.length&&<label>建模引擎<select value={inference} onChange={e=>selectEngine(e.target.value)}>
+                <option value="">默认本机模型</option>
+                {data.inference.map(x=><option value={x.id} key={x.id}>{x.provider} · {x.host} · {x.model}</option>)}
+              </select></label>}
+              <label className="on-check"><input type="checkbox" checked={reuse} onChange={e=>correct(e.target.checked)}/>沿用同一组来源上次采纳后人工修改的别名和说明</label>
+            </>}
+            {ai ? <AiOptions scope={JSON.stringify([id,source,bases,data.aiModel,additional,inference,engine,reuse])} id={id} model={inference?engine?.model??null:data.aiModel} engine={engine?engine.provider+" · "+engine.host:undefined} connections={data.connections}
               initialSource={paired} revision={revision} reload={reload}
               explain={explain} catalogKind={source==="base"?"base":remote.find(c=>c.id===source)?.kind}
               perform={perform} ready={ready} generate={scan}/> : <button className="primary" type="button" disabled={!ready} onClick={()=>scan()}>

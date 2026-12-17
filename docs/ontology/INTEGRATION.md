@@ -1,5 +1,7 @@
 # 集成与语义处理
 
+[企业接入与模型提供商](M1416_RUNBOOK.md) · [本机验收记录](M1416_ACCEPTANCE.md)
+
 [一站式联调验收](M13_ACCEPTANCE.md)包含建模任务恢复、独立审批、已发布查询和原始记录回查。
 
 配置外部 PostgreSQL 查询时请按[多源联调说明](M12_EXTERNAL.md)使用独立只读角色和 `queryTables`。原有目录扫描连接继续仅用于建模。

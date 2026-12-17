@@ -279,7 +279,7 @@ export async function handle(raw: unknown, signal?: AbortSignal): Promise<unknow
   if (q.action === "integration") {
     // Queue writes and archive serialize on the same model. A request which
     // began before archive cannot create or requeue work after its cancellation.
-    if (["ai-queue","extract-run","wk-sync-start","ai-retry","job-retry","wk-sync-retry"].includes(header.action)) {
+    if (["wk-sync-schedule","wk-sync-tick","ai-queue","extract-run","wk-sync-start","ai-retry","job-retry","wk-sync-retry"].includes(header.action)) {
       return db.transaction(async tx => {
         const [fresh] = await tx.select({id:ontModels.id}).from(ontModels)
           .where(and(scope,eq(ontModels.revision,model.revision))).for("share");

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { analyse, analysisSchema, parseAnalysis, type Analysis } from "./analysis-report";
 import {
   empty,
   idsOf,
@@ -16,6 +17,12 @@ const id = z.string().min(1).max(150);
 export const intentSchema = z
   .object({
     metric: id.optional(),
+    analysis: analysisSchema.optional(),
+    hops: z
+      .array(z.strictObject({ relation: id, reverse: z.boolean() }))
+      .min(1)
+      .max(5)
+      .optional(),
     term: id.optional(),
     root: id.optional(),
     path: id.optional(),
@@ -26,7 +33,7 @@ export const intentSchema = z
       .optional(),
     filters: z
       .array(z.object({ field: id, value: z.string().min(1).max(120) }))
-      .max(8)
+      .max(9)
       .default([]),
     group: id.optional(),
     evidence: z.boolean().default(false),
@@ -43,6 +50,9 @@ export type Citation = {
   revision?: string;
   assertion?: string;
   candidate: string;
+  subject: string;
+  predicate: string;
+  object: string;
   document: string;
   chunk: string;
   start: number;
@@ -54,8 +64,9 @@ export type Citation = {
   cr: string | null;
 };
 export type Answer = {
-  fusion?:import("./fusion").FusionSummary;
-  origins?:Record<string,string[]>;
+  analysis?: Analysis;
+  fusion?: import("./fusion").FusionSummary;
+  origins?: Record<string, string[]>;
   status: Status;
   message: string;
   options?: Ref[];
@@ -199,6 +210,11 @@ export function directMetric(m: Model, question: string, q: Intent): Answer | In
 export function parseIntent(m: Model, rows: Row[], question: string, q: Intent): Answer | Intent {
   const t = normalize(question);
   if (nonQuery(t)) return refuse("仅支持已发布口径的只读查询");
+  if (q.analysis || q.hops) return t ? refuse("使用结构化分析时请清空自由提问", "clarify") : q;
+  const analysis = parseAnalysis(m, t, q);
+  if (analysis) return analysis;
+  if (/\d{4}[-年]\d{1,2}月?\s*(?:至|到|~)/.test(t))
+    return refuse("请核对起止月份、指标名称和分组", "clarify");
   if (!t && !q.metric && !q.term && !q.root && !q.path && !q.evidence)
     return refuse("请选择指标或输入业务问题", "clarify");
   if (!t && !(q.metric && (q.root || q.evidence) && !q.path)) return q;
@@ -423,6 +439,7 @@ function evaluate(m: Model, rows: Row[], q: Intent): Result {
   const ref = (r: Row) => reference(m, r);
   const metric = m.measures?.find((x) => x.id === q.metric);
   const rule = m.paths?.find((x) => x.id === q.path);
+  if (q.analysis) return analyse(m, rows, q, ref);
   const root = q.root ? byId.get(q.root) : undefined;
   if (q.term) {
     const x = glossary(m).find((v) => v.id === q.term);
@@ -484,7 +501,7 @@ function evaluate(m: Model, rows: Row[], q: Intent): Result {
     for (const row of populations.get(r.from) ?? []) {
       for (const id of new Set(idsOf(row.values[r.id]))) {
         const other = byId.get(id);
-        if (other?.concept !== r.to || (other.id === row.id&&!r.self)) continue;
+        if (other?.concept !== r.to || (other.id === row.id && !r.self)) continue;
         if (++edgeCount > graphLimits.edges) throw new GraphLimit();
         push(row, other, r.id, r.label, false);
         push(other, row, r.id, r.inverse, true);
@@ -497,6 +514,45 @@ function evaluate(m: Model, rows: Row[], q: Intent): Result {
     return list;
   };
   const direct = (r: Row) => adjacent(r.id);
+  if (q.hops) {
+    if (!root || metric || q.path || q.term || q.month || q.group || q.filters.length)
+      return stop("逐跳查询需要唯一的起点", "clarify");
+    let layer = new Map<string, Proof[]>([[root.id, []]]);
+    let owner = root.concept;
+    for (const hop of q.hops) {
+      const rel = m.relations.find((r) => r.id === hop.relation);
+      if (!rel || (hop.reverse ? rel.to : rel.from) !== owner)
+        return stop("关系方向或路径不连续", "clarify");
+      owner = hop.reverse ? rel.from : rel.to;
+      const next = new Map<string, Proof[]>();
+      for (const [id, path] of layer)
+        for (const edge of adjacent(id)) {
+          if (
+            edge.relation !== hop.relation ||
+            edge.reverse !== hop.reverse ||
+            edge.to.id === root.id ||
+            path.some((p) => p.from.id === edge.to.id) ||
+            next.has(edge.to.id)
+          )
+            continue;
+          next.set(edge.to.id, [...path, edge]);
+        }
+      layer = next;
+    }
+    if (q.target && q.target !== owner) return stop("路径终点不一致", "clarify");
+    const paths = [...layer.values()].slice(q.offset, q.offset + 100);
+    return {
+      answer: {
+        status: "answered",
+        message: "关联终点 " + layer.size + " 条",
+        records: paths.map((p) => p[p.length - 1].to),
+        paths,
+        count: layer.size,
+        truncated: layer.size > q.offset + 100,
+      },
+      scope: new Set([root.id, ...layer.keys()]),
+    };
+  }
   function follow(r: Row, path: NonNullable<Model["paths"]>[number]) {
     return direct(r)
       .filter((a) => a.relation === path.first && a.reverse === path.reverseFirst)

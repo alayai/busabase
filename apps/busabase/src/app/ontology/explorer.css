@@ -1,0 +1,192 @@
+.on-content.ox {
+  max-width: 1600px;
+  padding: 28px 3%;
+}
+.ox-work {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 16px;
+  align-items: start;
+}
+.ox-map {
+  height: clamp(440px, 65vh, 840px);
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  overflow: hidden;
+  background: #fafdfe;
+}
+.ox-work aside {
+  overflow-wrap: anywhere;
+  max-height: clamp(440px, 65vh, 840px);
+  overflow: auto;
+}
+.ox-bar,
+.ox .on-line,
+.ov-app .on-line,
+.ox .on-heading,
+.ov-app .on-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ox .ox-bar,
+.ov-app .ov {
+  padding: 14px 16px;
+}
+.ox .ox-bar > * {
+  max-width: 100%;
+}
+.ox .ox-bar input,
+.ov input:not([type="checkbox"]) {
+  width: 200px;
+  flex: 1;
+  min-width: 125px;
+}
+.ox .ox-bar select,
+.ov select {
+  width: auto;
+  max-width: 230px;
+}
+.ox .ox-bar select[aria-label="图谱起点"] {
+  min-width: 140px;
+}
+.ox aside select,
+.ox aside .on-line,
+.ox-proof,
+.ov details,
+.ov details .on-line {
+  margin-top: 12px;
+}
+.ox .ox-node {
+  width: 184px;
+  background: white;
+  border: 1px solid #9ebdbd;
+  border-radius: 10px;
+  text-align: left;
+  padding: 12px;
+  box-shadow: 0 3px 10px #183b4610;
+}
+.ox-node strong,
+.ox-node small {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ox-node strong {
+  font-size: 15px;
+}
+.ox-node small {
+  color: #577477;
+  font-size: 11px;
+  margin-bottom: 4px;
+}
+.ox .ox-node.ox-start,
+.ox .ox-node.selected {
+  background: #def5f0;
+  border-color: #078679;
+}
+.ox .ox-node:has([data-change="新增"]) {
+  background: #dcfce7;
+}
+.ox .ox-node:has([data-change="修改"]) {
+  background: #fff1d6;
+}
+.ox .ox-node:has([data-change="删除"]) {
+  background: #ffe9e6;
+  border-style: dashed;
+}
+.ox .react-flow__controls button {
+  padding: 5px;
+  width: 30px;
+  height: 30px;
+  min-height: 0;
+}
+.ox-path,
+.ox blockquote {
+  background: var(--tint);
+  padding: 12px;
+  border-left: 3px solid var(--accent);
+  margin: 12px 0;
+}
+.ox-attr {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+.ox aside .on-path,
+.ov-app .on-path {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.ov-app .on-path small {
+  display: block;
+}
+.ov-app .ov label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ov-app .ov input[type="checkbox"] {
+  width: auto;
+}
+.ov-cards,
+.ov-metrics {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr));
+}
+.ov-app .ov-cards button {
+  display: grid;
+  justify-content: stretch;
+  text-align: left;
+  border: 1px solid var(--line);
+  padding: 15px;
+  gap: 8px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.ov-cards span {
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+}
+.ov-metrics .on-card {
+  display: grid;
+  color: #0c635a;
+  font-size: 21px;
+  font-weight: 600;
+}
+.ov-metrics strong,
+.ov-metrics small {
+  font-size: 13px;
+  color: var(--muted);
+  font-weight: 400;
+}
+.ov-app .on-table:only-child {
+  grid-column: 1 / -1;
+}
+@media (max-width: 900px) {
+  .ox-work {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ox-map {
+    height: 46vh;
+  }
+  .ox-work aside {
+    max-height: none;
+  }
+  .ov-app .on-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (min-width: 1101px) and (max-width: 1550px) {
+  .on-nav nav button {
+    font-size: 13px;
+    padding: 7px 8px;
+  }
+}

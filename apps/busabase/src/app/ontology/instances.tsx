@@ -9,26 +9,43 @@ import {
 } from "busabase-core/ontology/model";
 import { ArrowRight, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
+import type { Destination } from "./explorer";
+import { AppViews, loadView } from "./app-views";
+import type { SavedView } from "busabase-core/ontology/explorer";
 import type { Info } from "./client";
 import { InstancePicker, useGraph, usePage } from "./instance-picker";
 export function Instances({
   info,
   readOnly = false,
   run,
+  app,
 }: {
+  app?: Destination & { scope: string };
   readOnly?: boolean;
   info: Info;
   run: (action: string, params: object) => Promise<boolean>;
 }) {
-  const [type, setType] = useState(""),
+  const m = info.history.find((h) => h.version === info.model.active)?.body;
+  const initial = app?.initial?.row;
+  const start =
+    m?.concepts.find((c) => !c.abstract && c.id === app?.initial?.concept)?.id ??
+    m?.concepts.find((c) => !c.abstract)?.id ??
+    "";
+  const [type, setType] = useState(start),
     [page, setPage] = useState(0),
-    [selected, setSelected] = useState(""),
+    [selected, setSelected] = useState(initial?.id ?? ""),
     [search, setSearch] = useState("");
-  const [values, setValues] = useState<Record<string, unknown>>({}),
+  const [values, setValues] = useState<Record<string, unknown>>(initial?.values ?? {}),
     [depth, setDepth] = useState(1),
     [key, setKey] = useState("");
-  const m = info.history[0]?.body;
-  const [focused, focus] = useState<Row>();
+  const [focused, focus] = useState<Row | undefined>(initial);
+  const [configured, configure] = useState<SavedView>();
+  const view =
+    app && m && type
+      ? configured?.concept === type
+        ? configured
+        : loadView(app.scope, info.model.active, m, type)
+      : undefined;
   const paged = !!info.live.counts;
   const concept = type || m?.concepts.find((c) => !c.abstract)?.id || "";
   const { data, error } = usePage(info, concept, search, page);
@@ -44,6 +61,7 @@ export function Instances({
   const types = m.concepts.filter((c) => !c.abstract);
   const c = types.find((x) => x.id === type) || types[0],
     props = propsOf(m, c);
+  const columns = view ? props.filter((p) => view.columns.includes(p.id)) : props;
   const current = paged
     ? focused?.id === selected
       ? focused
@@ -61,7 +79,7 @@ export function Instances({
   const expand = paged
     ? (graph.data ?? { steps: [], truncated: false })
     : traverse(m, rows, selected, depth);
-  function show(r: Row) {
+  const show = (r: Row) => {
     const x = m.concepts.find((c) => c.id === r.concept)!;
     return (
       x.label +
@@ -71,7 +89,7 @@ export function Instances({
         .map((p) => String(r.values[p.id]))
         .join(" / ")
     );
-  }
+  };
   function open(r: Row) {
     focus(r);
     setType(r.concept);
@@ -82,6 +100,7 @@ export function Instances({
     setSelected(r.id);
     setValues(r.values);
   }
+  const visible = paged ? list : list.slice(offset, offset + 50);
   const base = info.sources.find((s) => s.id === c.base);
   const payload = {
     row: current?.id,
@@ -90,10 +109,10 @@ export function Instances({
     version: info.model.active,
   };
   return (
-    <div className="on-content">
+    <div className={app ? "on-content ov-app" : "on-content"}>
       <div className="on-heading">
         <div>
-          <h2>实例探索</h2>
+          <h2>{app ? info.name + " · 业务应用" : "实例探索"}</h2>
           <p>使用发布版本 v{info.model.active} · 点击记录查看正反向关系</p>
           {paged && <small>服务端分页 · 筛选覆盖全部记录 · 实时预览未执行全表约束校验</small>}
         </div>
@@ -151,58 +170,82 @@ export function Instances({
           </button>
         ))}
       </div>
-      {m.measures
-        ?.filter((d) => d.concept === c.id)
-        .map((d) => (
-          <div className="on-card on-line" key={d.id}>
-            <strong>{d.label}</strong>{" "}
-            {info.live.issues.length
-              ? "数据异常，暂停计算"
-              : paged && !data
-                ? "—"
-                : paged && !Object.hasOwn(data?.metrics ?? {}, d.id)
-                  ? "请在指标与问答中查询完整口径"
-                  : ((paged ? data?.metrics[d.id] : measure(d, list))?.toLocaleString("zh-CN", {
-                      style: d.fn === "ratio" ? "percent" : "decimal",
-                      maximumFractionDigits: 8,
-                    }) ?? "无数据") +
-                    " " +
-                    (d.fn === "ratio" ? "" : d.unit)}
-            <small>按当前筛选 · {total} 条记录</small>
-          </div>
-        ))}
+      {app && view && (
+        <AppViews key={c.id} info={info} scope={app.scope} view={view} update={configure} />
+      )}
+      <div className={app ? "ov-metrics" : undefined}>
+        {m.measures
+          ?.filter((d) => d.concept === c.id && (!view || view.metrics.includes(d.id)))
+          .map((d) => (
+            <div className="on-card on-line" key={d.id}>
+              <strong>{d.label}</strong>{" "}
+              {info.live.issues.length
+                ? "数据异常，暂停计算"
+                : paged && !data
+                  ? "—"
+                  : paged && !Object.hasOwn(data?.metrics ?? {}, d.id)
+                    ? "请在指标与问答中查询完整口径"
+                    : ((paged ? data?.metrics[d.id] : measure(d, list))?.toLocaleString("zh-CN", {
+                        style: d.fn === "ratio" ? "percent" : "decimal",
+                        maximumFractionDigits: 8,
+                      }) ?? "无数据") +
+                      " " +
+                      (d.fn === "ratio" ? "" : d.unit)}
+              <small>按当前筛选 · {total} 条记录</small>
+            </div>
+          ))}
+      </div>
       <div className="on-split">
         <div className="on-card on-table">
-          <table>
-            <thead>
-              <tr>
-                {props.map((p) => (
-                  <th key={p.id}>
-                    {p.label} {p.unit}
-                  </th>
-                ))}
-                <th>关系</th>
-              </tr>
-            </thead>
-            <tbody>
-              {(paged ? list : list.slice(offset, offset + 50)).map((r) => (
-                <tr
+          {view?.style === "cards" ? (
+            <div className="ov-cards">
+              {visible.map((r) => (
+                <button
+                  type="button"
+                  className={r.id === selected ? "current" : ""}
                   key={r.id}
-                  className={current?.id === r.id ? "current" : ""}
                   onClick={() => open(r)}
                 >
-                  {props.map((p) => (
-                    <td key={p.id}>{String(r.values[p.id] ?? "—")}</td>
+                  {columns.map((p) => (
+                    <span key={p.id}>
+                      <small>{p.label}</small> {String(r.values[p.id] ?? "—")} {p.unit}
+                    </span>
                   ))}
-                  <td>
-                    <button type="button" onClick={() => open(r)}>
-                      查看 <ArrowRight size={14} />
-                    </button>
-                  </td>
-                </tr>
+                </button>
               ))}
-            </tbody>
-          </table>
+            </div>
+          ) : (
+            <table>
+              <thead>
+                <tr>
+                  {columns.map((p) => (
+                    <th key={p.id}>
+                      {p.label} {p.unit}
+                    </th>
+                  ))}
+                  <th>关系</th>
+                </tr>
+              </thead>
+              <tbody>
+                {visible.map((r) => (
+                  <tr
+                    key={r.id}
+                    className={current?.id === r.id ? "current" : ""}
+                    onClick={() => open(r)}
+                  >
+                    {columns.map((p) => (
+                      <td key={p.id}>{String(r.values[p.id] ?? "—")}</td>
+                    ))}
+                    <td>
+                      <button type="button" onClick={() => open(r)}>
+                        查看 <ArrowRight size={14} />
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
           {total > 50 && (
             <div className="on-line">
               <button
@@ -236,6 +279,11 @@ export function Instances({
               {readOnly ? "查看" : current ? "编辑" : "新增"}
               {c.label}
             </h3>
+            {app && current && (
+              <button type="button" onClick={() => app.navigate(8, c.id, current)}>
+                查看关系图谱
+              </button>
+            )}
             <fieldset disabled={readOnly}>
               {props.map((p) => (
                 <label htmlFor={"instance-" + p.id} key={p.id}>
@@ -360,7 +408,7 @@ export function Instances({
             {current && (
               <>
                 <div className="on-section">
-                  <strong>关联路径</strong>
+                  <strong>{app ? "关联明细" : "关联路径"}</strong>
                   <select value={depth} onChange={(e) => setDepth(+e.target.value)}>
                     {[1, 2, 3].map((i) => (
                       <option key={i} value={i}>
@@ -374,6 +422,15 @@ export function Instances({
                   return (
                     <button type="button" className="on-path" key={s.id} onClick={() => open(row)}>
                       {s.level} · {s.via} → {show(row)}
+                      {app && (
+                        <small>
+                          {propsOf(m, m.concepts.find((x) => x.id === row.concept)!)
+                            .filter((p) => !p.key)
+                            .slice(0, 3)
+                            .map((p) => p.label + " " + String(row.values[p.id] ?? "—"))
+                            .join(" · ")}
+                        </small>
+                      )}
                     </button>
                   );
                 })}

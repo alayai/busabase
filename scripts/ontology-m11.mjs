@@ -61,6 +61,8 @@ let version = 1,
   catalogVersion = 1,
   autoReads = 0;
 const calls = [];
+let extraRevision = 1,
+  dualCalls = 0;
 let removed = false,
   drift = false;
 const synthetic = createServer(async (req, res) => {
@@ -70,15 +72,70 @@ const synthetic = createServer(async (req, res) => {
     res.writeHead(code, { "Content-Type": "application/json" });
     res.end(JSON.stringify(body));
   };
+  if (route === "/v1/chat/completions") {
+    if (req.headers.authorization !== "Bearer " + token) return send(403, {});
+    let raw = "";
+    for await (const chunk of req) raw += chunk;
+    const input = JSON.parse(raw);
+    const data = JSON.parse(input.messages[1].content);
+    if (
+      input.model !== "qa-sim" ||
+      input.response_format.type !== "json_schema" ||
+      data.documents?.length !== 2 ||
+      data.catalog?.length !== 2
+    )
+      return send(400, {});
+    dualCalls++;
+    const response = {
+      entities: [
+        { name: "采购明细", key: "订单号", description: "明细粒度" },
+        { name: "供应商", key: "供方代码", description: "授权供方" },
+      ],
+      relations: [],
+      metrics: [{ owner: "采购明细", name: "采购总额", field: "金额", fn: "sum" }],
+    };
+    return send(200, {
+      choices: [{ finish_reason: "stop", message: { content: JSON.stringify(response) } }],
+    });
+  }
   if (req.headers["x-api-key"] !== token) return send(403, {});
   calls.push(route);
   const ok = (data, total) => send(200, { success: true, data, total });
-  if (route === "/api/datasources/dbs") return ok([{ id: "qa", name: "QA" }]);
+  if (route === "/api/datasources/dbs")
+    return ok([
+      { id: "qa", name: "QA" },
+      { id: "vendors", name: "供方库" },
+    ]);
   if (route === "/api/semantic-compilation/status")
     return send(200, { running: false, calculated: true });
   if (route === "/api/model/export") {
     let input = "";
     for await (const chunk of req) input += chunk;
+    if (input === JSON.stringify({ databases: ["vendors"], format: "auto_ontology" }))
+      return send(200, {
+        data_layer: {
+          databases: [
+            {
+              id: "vendors",
+              schemas: [
+                {
+                  name: "supply",
+                  tables: [
+                    {
+                      id: "vendor",
+                      name: "供应商",
+                      description: "v" + extraRevision,
+                      pk: ["code"],
+                      columns: [{ id: "code", name: "供方代码", type: "text", is_nullable: false }],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+        semantic_layer: { terms: [] },
+      });
     if (
       req.method !== "POST" ||
       input !== JSON.stringify({ databases: ["qa"], format: "auto_ontology" })
@@ -124,6 +181,30 @@ const synthetic = createServer(async (req, res) => {
     });
   }
   if (!route.startsWith("/api/v1/")) return send(404, {});
+  if (route === "/api/v1/knowledge-bases/supply")
+    return ok({ id: "supply", tenant_id: 17, indexing_strategy: { graph_enabled: false } });
+  if (route === "/api/v1/knowledge/supplydoc")
+    return ok({
+      id: "supplydoc",
+      knowledge_base_id: "supply",
+      tenant_id: 17,
+      parse_status: "completed",
+      enable_status: "enabled",
+      title: "供方说明",
+      file_type: "manual",
+    });
+  if (route === "/api/v1/chunks/by-id/supplyblock")
+    return ok({
+      id: "supplyblock",
+      knowledge_id: "supplydoc",
+      knowledge_base_id: "supply",
+      tenant_id: 17,
+      content: "供应商以供方代码唯一标识。",
+      content_revision: 1,
+      is_enabled: true,
+      chunk_index: 0,
+      start_at: 0,
+    });
   const doc = (id) => ({
     id,
     knowledge_base_id: invalid === "kb" ? "outside" : "fixture",
@@ -191,6 +272,16 @@ const env = {
   ONTOLOGY_AI_MODEL: model,
   NEXT_TELEMETRY_DISABLED: "1",
   ONTOLOGY_SOURCE_M11AUTO: token,
+  ONTOLOGY_INFERENCE_QASIM: token,
+  ONTOLOGY_INFERENCE_PROFILES: JSON.stringify([
+    {
+      id: "sim",
+      provider: "OpenAI-compatible",
+      url: endpoint + "/v1/chat/completions",
+      credentialRef: "ONTOLOGY_INFERENCE_QASIM",
+      model: "qa-sim",
+    },
+  ]),
   ONTOLOGY_SOURCE_M11WK: wkToken,
   ONTOLOGY_CONNECTIONS: JSON.stringify([
     {
@@ -198,7 +289,7 @@ const env = {
       id: "qaauto",
       endpoint,
       credentialRef: "ONTOLOGY_SOURCE_M11AUTO",
-      scopes: ["qa"],
+      scopes: ["qa", "vendors"],
     },
     {
       kind: "weknora",
@@ -215,7 +306,7 @@ const env = {
       endpoint,
       credentialRef: "ONTOLOGY_SOURCE_M11AUTO",
       tenant: "17",
-      scopes: ["fixture"],
+      scopes: ["fixture", "supply"],
     },
   ]),
 };
@@ -333,6 +424,37 @@ try {
   assert.equal((await startSync(keySync)).id, initial.id);
   const repeated = await drain((await startSync()).id);
   assert.equal(repeated.counts.unchanged, 12);
+  if (!trial) {
+    const schedule = await call("wk-sync-schedule", { ...f, minutes: 15 });
+    assert.equal(schedule.minutes, 15);
+    assert.equal(schedule.last.counts.added, 12);
+    assert.equal((await call("wk-sync-tick", f)).state, "idle");
+    const dbSchedule = postgres(pg.href, { max: 1 });
+    try {
+      await dbSchedule`update ont_jobs set lease_until=now()-interval '1 minute' where kind='wk-clock' and model_id=${id}`;
+      const timed = await promisify(execFile)(
+        process.execPath,
+        [
+          "--conditions=react-server",
+          "--import",
+          "tsx",
+          "scripts/ontology-worker.mts",
+          "--once",
+          "--model=" + id,
+        ],
+        { env, windowsHide: true, timeout: 60000 },
+      );
+      assert.match(timed.stdout, /queued/);
+      const active = await call("wk-sync-status", f);
+      assert.equal(active.state, "queued");
+      assert.equal((await call("wk-sync-tick", f)).state, "idle");
+      assert.equal((await drain(active.id)).counts.unchanged, 12);
+      assert.equal((await call("wk-sync-schedule", { ...f, minutes: 0 })).minutes, 0);
+      pass("M14 定时同步、到期触发、去重、变更通知和停用");
+    } finally {
+      await dbSchedule.end();
+    }
+  }
   assert.deepEqual(repeated.changes, []);
   const unstable = await startSync();
   await stepSync(unstable.id);
@@ -933,6 +1055,13 @@ try {
       acknowledged,
       reason: "保留目录约束，金额允许留空",
     });
+    const standard = JSON.parse(readFileSync("docs/ontology/examples/m15-purchase.json", "utf8"));
+    const quality = (await call("ai-history", { standard }))[0].evaluation;
+    assert.equal(quality.precision, 1);
+    assert.equal(quality.recall, 1);
+    assert.equal(quality.adoption, 1);
+    assert.ok(evidence.confidence.score <= 25);
+    pass("M15 采购固定样本与冲突评分", { ...quality, conflictScore: evidence.confidence.score });
     const bound = await call("provision", { revision: adoption.revision });
     const publish = async (revision) => {
       const { cr } = await call("submit", { revision });
@@ -1130,6 +1259,214 @@ try {
       engine: sum.engine,
       versions: [1, 2],
     });
+    const dual = await call("create", { name: "联合采购 " + randomUUID().slice(0, 8) });
+    id = dual.id;
+    const primary = await add("采购库", { kind: "auto", profile: "qaauto", database: "qa" });
+    const extra = await add("供方库", { kind: "auto", profile: "qaauto", database: "vendors" });
+    const firstDoc = await add("采购规范", { kind: "weknora", profile: "contract", kb: "fixture" });
+    const secondDoc = await add("供方规范", { kind: "weknora", profile: "contract", kb: "supply" });
+    const refs = [];
+    for (const [source, document, chunk] of [
+      [firstDoc, "qa-1", "part-qa-1"],
+      [secondDoc, "supplydoc", "supplyblock"],
+    ]) {
+      const e = { source, document, chunk, start: 0 };
+      const v = await call("ai-context", { evidence: e });
+      refs.push({ ...e, fingerprint: v.fingerprint });
+    }
+    const inputDual = {
+      source: primary,
+      extraCatalogs: [extra],
+      inference: "sim",
+      documents: refs,
+      revision: 1,
+      consent: true,
+      goal: "联合采购明细与供应商，统计采购总额",
+    };
+    await call("ai-preview", inputDual, /接收方/);
+    inputDual.receiver = (await call("sources")).inference.find((p) => p.id === "sim").receiver;
+    const combined = await call("ai-preview", inputDual);
+    assert.equal(combined.report.ai.provider, "OpenAI-compatible");
+    assert.equal(combined.report.model.concepts.length, 2);
+    const selection = {
+      run: combined.run,
+      revision: 1,
+      selected: combined.changes.filter((c) => c.state === "add").map((c) => c.path),
+    };
+    extraRevision = 2;
+    await call("import-apply", selection, /附加目录已更新/);
+    extraRevision = 1;
+    await call("import-apply", selection);
+    const revision2 = (await call("get")).model;
+    revision2.draft.concepts[0].description = "人工复核的粒度";
+    const fixed = await call("save", { revision: revision2.revision, draft: revision2.draft });
+    const reused = await call("ai-preview", {
+      ...inputDual,
+      revision: fixed.revision,
+      useCorrections: true,
+    });
+    assert.equal(reused.report.model.concepts[0].description, "人工复核的粒度");
+    assert.equal(dualCalls, 2);
+    pass("M14/M15 两个模拟目录和两个模拟知识库、附加目录复查与反馈复用", {
+      provider: combined.report.ai.provider,
+      execution: "loopback fixture",
+      calls: dualCalls,
+    });
+    const fixture = await call("create", {
+      name: "月度采购 " + randomUUID().slice(0, 8),
+      draft: {
+        concepts: [
+          {
+            id: "partner",
+            label: "供应商",
+            props: [{ id: "ref", label: "供方代码", kind: "text", key: true, required: true }],
+          },
+          {
+            id: "bill",
+            label: "采购明细",
+            props: [
+              ["code", "单号", "text"],
+              ["amt", "金额", "number"],
+              ["booked", "日期", "date"],
+              ["vendor", "供方", "text"],
+            ].map(([id, label, kind]) => ({ id, label, kind, key: id === "code", required: true })),
+          },
+        ],
+        relations: [
+          {
+            id: "supply",
+            label: "采购自",
+            inverse: "供货",
+            from: "bill",
+            to: "partner",
+            min: 0,
+            many: false,
+          },
+        ],
+        measures: [
+          { id: "sum", label: "采购总额", fn: "sum" },
+          { id: "mean", label: "平均金额", fn: "avg" },
+        ].map((x) => ({ ...x, concept: "bill", field: "amt", unit: "元", timeField: "booked" })),
+      },
+    });
+    id = fixture.id;
+    const prepared = await call("provision", { revision: 1 });
+    await publish(prepared.revision);
+    const partners = {};
+    for (const v of ["A", "B"])
+      partners[v] = (
+        await call("write", { version: 1, concept: "partner", values: { ref: "V" + v } })
+      ).id;
+    let i = 0;
+    for (const [date, amt, vendor] of [
+      ["2024-01", 100, "A"],
+      ["2024-12", 200, "A"],
+      ["2025-01", 150, "A"],
+      ["2025-01", 100, "B"],
+      ["2025-03", 300, "A"],
+      ["2025-03", 50, "B"],
+    ])
+      await call("write", {
+        version: 1,
+        concept: "bill",
+        values: { code: "O" + ++i, amt, vendor, booked: date + "-01", supply: partners[vendor] },
+      });
+    const docSource = await call("doc-create", { name: "核对单据", data: "O5 采购自 VA。" });
+    const proofSource = await add("采购凭证", { kind: "doc", doc: docSource.doc });
+    const extraction = await call("extract-run", {
+      source: proofSource,
+      template: { predicates: ["supply"] },
+      version: 1,
+      key: randomUUID(),
+    });
+    for (let i = 0; i < 8; i++) {
+      const result = await call("job-step", { job: extraction.id });
+      if (result.state === "done") break;
+      assert.equal(result.state, "queued");
+    }
+    const proofItem = (await call("candidates")).items.find(
+      (x) => x.claim.predicate === "supply" && x.status === "pending",
+    );
+    assert.ok(proofItem, "missing order evidence");
+    const review = await call("candidate-decide", {
+      candidate: proofItem.id,
+      verdict: "accept",
+      reason: "已核实供方和订单",
+    });
+    await call("candidate-approve", { candidate: proofItem.id, cr: review.cr });
+    await page.goto(origin + "/ontology?open=" + fixture.namespace + "&questions=1");
+    await page.getByLabel("核验文档证据").check();
+    await page.getByLabel("业务问题").fill("2025年1月至2025年3月按供方统计采购总额和平均金额趋势");
+    const reportPlan = await click("query-plan", button("生成计划"));
+    assert.equal(reportPlan.plan.analysis.metrics.length, 2);
+    const resultAnalysis = await click("query-execute", button("执行计划"));
+    const [sumSeries, meanSeries] = resultAnalysis.analysis.series;
+    assert.equal(sumSeries.total, 600);
+    assert.equal(meanSeries.total, 150);
+    assert.equal(sumSeries.points[0].mom, 0.25);
+    assert.equal(sumSeries.points[0].yoy, 1.5);
+    assert.equal(sumSeries.points[1].value, null);
+    assert.equal(sumSeries.ranking[0].key, "A");
+    await page.getByLabel("趋势分析报告").waitFor();
+    await snap("21-trends");
+    const download = page.waitForEvent("download");
+    await button("下载分析报告").click();
+    await (await download).saveAs(out + "analysis.txt");
+    assert.match(readFileSync(out + "analysis.txt", "utf8"), /150.0%/);
+    await click("query-plan", button("2025-03 · 350元"));
+    const march = await click("query-execute", button("执行计划"));
+    assert.equal(march.value, 350);
+    assert.equal(march.count, 2);
+    assert.equal(march.paths.length, 2);
+    assert.equal(march.citations.length, 1);
+    await page.getByText("核对记录 · 采购明细 O5", { exact: true }).first().click();
+    await page.getByText("金额 · 300", { exact: true }).first().waitFor();
+    await page.getByText("核对记录 · 供应商 VA", { exact: true }).first().click();
+    await page.getByText("供方代码 · VA", { exact: true }).first().waitFor();
+    await button(/· 回查原文/)
+      .first()
+      .click();
+    await page.locator("blockquote").filter({ hasText: "O5 采购自 VA" }).waitFor();
+    await snap("22-drill");
+    pass("M16 月度下钻到订单、供方和审批后的采购凭证", {
+      paths: march.paths.length,
+      citations: march.citations.length,
+    });
+    await page.getByLabel("基于此结果追问").fill("只看供方等于A");
+    await click("query-plan", button("生成追问计划"));
+    assert.equal((await click("query-execute", button("执行计划"))).value, 300);
+    await page.getByLabel("追问起点").selectOption({ index: 2 });
+    await page.getByLabel("基于此结果追问").fill("1月呢");
+    await click("query-plan", button("生成追问计划"));
+    assert.equal((await click("query-execute", button("执行计划"))).analysis.series[0].total, 250);
+    pass("M16 Edge 多指标区间、同比环比、排名、报告、下钻与历史分支", {
+      sum: 600,
+      mean: 150,
+      march: 350,
+      branch: 250,
+    });
+    await page.getByLabel("核验文档证据").uncheck();
+    await page.getByText("高级分析与关系路径", { exact: true }).click();
+    await page.getByLabel("分析方式").selectOption("period");
+    await page.getByLabel("起始月份").fill("2025-01");
+    await page.getByLabel("结束月份").fill("2025-03");
+    await page.getByLabel("排名维度").selectOption("vendor");
+    await page.getByLabel("条件组合").selectOption("any");
+    await button("增加条件").click();
+    await page.getByLabel("分析属性").first().selectOption("vendor");
+    await page.getByLabel("分析等值").first().fill("A");
+    await button("增加条件").click();
+    await page.getByLabel("分析属性").last().selectOption("code");
+    await page.getByLabel("分析等值").last().fill("O6");
+    await click("query-plan", button("生成计划"));
+    const orResult = await click("query-execute", button("执行计划"));
+    assert.equal(orResult.analysis.series[0].total, 500);
+    await click("query-plan", button("2 · B · 50元"));
+    const drillB = await click("query-execute", button("执行计划"));
+    assert.equal(drillB.analysis.series[0].total, 50);
+    assert.equal(drillB.count, 1);
+    pass("M16 Edge 任一条件筛选保留原范围并按排名下钻", { period: 500, group: 50 });
+    assert.deepEqual(errors, []);
   }
   if (!trial) {
     const cases = [

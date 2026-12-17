@@ -106,6 +106,7 @@ export function AiOptions({
   explain,
   catalogKind,
   initialSource,
+  engine,
   revision,reload,
 }: {
   id: string;
@@ -116,6 +117,7 @@ export function AiOptions({
   explain: (e: unknown) => string;
   catalogKind?: string;
   initialSource?: string;
+  engine?:string;
   revision:number;
   reload:(message?:string)=>Promise<void>;
   perform: (work: () => Promise<void>) => Promise<void>;
@@ -169,10 +171,10 @@ export function AiOptions({
   return (
     <>
       <div className="wk-engine">
-        <strong>推理引擎 · 本机 Ollama / {model}</strong>
+        <strong>推理引擎 · {engine??"本机 Ollama"} / {model}</strong>
         <p>
           {catalogKind === "auto"
-            ? "Auto-Ontology 只读提供目录。New Ontology 将目录和已核对的原文交给本机模型，不向远端导入或重置模型。"
+            ? "Auto-Ontology 只读提供目录。New Ontology 将目录和已核对的原文交给所选模型，不向目录服务导入或重置模型。"
             : catalogKind
               ? "使用所选目录和核对后的片段生成建议。"
               : "可单独描述业务，也可选取文档共同建模。"}
@@ -351,7 +353,7 @@ export function AiOptions({
       ))}
       <label className="on-check">
         <input type="checkbox" checked={advanced} onChange={(e) => deep(e.target.checked)} />
-        深度复核 · 用第二次本地推理分析别名、复合键、关系方向和跨文档冲突
+        深度复核 · 用所选模型再次分析别名、复合键、关系方向和跨文档冲突
       </label>
       <label className="on-check">
         <input type="checkbox" checked={queued} onChange={(e) => queue(e.target.checked)} />
@@ -365,7 +367,7 @@ export function AiOptions({
           disabled={!!source}
           onChange={(e) => confirm(e.target.checked)}
         />
-        确认将需求、所选目录的名称与类型、已核对的片段交给本机 Ollama · {model}
+        确认将需求、所选目录的名称与类型、已核对的片段交给{engine??"本机 Ollama"} · {model}
       </label>
       <p>不发送表内记录。请先核对文档中的敏感信息。生成结果需要逐项选择、校验和审阅。</p>
       <button
@@ -474,6 +476,8 @@ export function BasisDetails({
         {basis.matches.length ? `原文定位 ${basis.matches.length} 处` : "无直接文字匹配"}
       </summary>
       {basis.column && <small style={{ overflowWrap: "anywhere" }}>来源标识 {basis.column}</small>}
+      {basis.confidence&&<p>依据评分 {basis.confidence.score}/100 · {basis.confidence.reasons.join("，")}</p>}
+      {!!basis.related?.length&&<p>可能同义或重名 · {basis.related.join("、")}，请核对实体和属性。</p>}
       {basis.dependencies?.map(d=><p key={d.column+d.label}>关联目录 · {d.label} · <code>{d.column}</code></p>)}
       {basis.rules?.map(r=><p key={[r.match.index,r.match.start,r.label].join("/")}>
         {r.status==="conflict"?"需复核":"原文规则"} · {r.label} · 文档 {r.match.index+1} · {r.match.start}–{r.match.end}
@@ -541,6 +545,8 @@ export function Provenance({ id, ai, run }: { id: string; ai: Generation; run?: 
       <strong>
         {ai.provider} · {ai.model}
       </strong>
+      {!!ai.corrections?.length&&<p>已保留人工修正 · {ai.corrections.join("、")}</p>}
+      {ai.catalogs?.map((x,i)=><p key={x.source}>附加目录 {i+1} · {x.kind} · {x.digest}</p>)}
       {ai.catalog?.kind && (
         <p>
           结构来源 ·{" "}
@@ -635,25 +641,31 @@ export function Provenance({ id, ai, run }: { id: string; ai: Generation; run?: 
   );
 }
 export function AiHistory({ id,version }: { id: string;version?:number }) {
+  const [standard,edit]=useState("");
   const [page,turn]=useState(1);
   async function load(page:number){
     set(undefined);
     warn(false);
     try{
-      set(await request("ai-history",{id,version,page}));
+      set(await request("ai-history",{id,version,page,standard:standard.trim()?standard.split(/\r?\n/).map(x=>x.trim()).filter(Boolean):undefined}));
       turn(page);
     }catch{warn(true)}
   }
-  const [items, set] = useState<{ run: string; ai: Generation; adjustments?:import("busabase-core/ontology/discovery").Proposal["adjustments"] }[]>();
+  const [items, set] = useState<{ run: string; ai: Generation; evaluation?:{precision:number|null;recall:number|null;adoption:number|null;missing:string[];extra:string[]}; adjustments?:import("busabase-core/ontology/discovery").Proposal["adjustments"] }[]>();
+  const percent=(v:number|null)=>v===null?"无分母":(v*100).toFixed(1)+"%";
   const [error, warn] = useState(false);
   return (
     <details
       onToggle={async (e) => {
-        if (!e.currentTarget.open) return;
+        if (e.target!==e.currentTarget||!e.currentTarget.open) return;
         await load(1);
       }}
     >
       <summary>{version?"v"+version+" 发布时的建模依据":"AI 建模依据与采纳记录"}</summary>
+      <details><summary>用标准样本评估</summary>
+       <label>预期定义，每行一项<textarea value={standard} onChange={e=>edit(e.target.value)} placeholder={"对象/采购明细\n属性/采购明细/订单号/text/键/必填\n指标/采购总额/采购明细/金额/sum"}/></label>
+       <button type="button" disabled={!standard.trim()} onClick={()=>load(page)}>评估本页建议</button>
+      </details>
       <p>
         {error
           ? "记录不可用，请核对权限"
@@ -670,6 +682,7 @@ export function AiHistory({ id,version }: { id: string;version?:number }) {
       </div>}
       {items?.map((x) => (
         <div key={x.run}>
+          {x.evaluation&&<p>精确率 {percent(x.evaluation.precision)} · 召回率 {percent(x.evaluation.recall)} · 采纳率 {percent(x.evaluation.adoption)} · 缺失 {x.evaluation.missing.length} 项 · 多出 {x.evaluation.extra.length} 项</p>}
           <Provenance id={id} ai={x.ai} run={x.run} />
           {x.adjustments?.map(a=><details key={a.revision}>
             <summary>文档规则修订 · 草稿 {a.revision} · {a.fields.length} 项</summary>

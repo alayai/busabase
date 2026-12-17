@@ -21,7 +21,8 @@ import { followUp } from "./follow-up";
 import { bindings, digest, fail, inspect } from "./merge";
 import { executeMetric, supportsMetric } from "./metrics-sql";
 import { compileReadPlan, readReceipt } from "./read-plan";
-import { canonical, modelSchema, type Row } from "./model";
+import { analysisProblem } from "./analysis-report";
+import { canonical, idsOf, modelSchema, type Row } from "./model";
 import {
   type Answer,
   type Citation,
@@ -173,7 +174,7 @@ export async function queryRequest(
             eq(runs.policy, policy),
             eq(runs.id, q.previous.trace),
             inArray(runs.state, ["answered", "partial"]),
-            gt(runs.expires, new Date()),
+            gt(runs.expires, new Date(Date.now() - 28 * 60000)),
           ),
         )
     : [];
@@ -223,6 +224,7 @@ export async function queryRequest(
       if (q.action === "query-catalog") return true;
       if (q.assist || previous) return resolvedSql;
       const intent = q.intent ?? intentSchema.parse({});
+      if (intent.analysis || intent.hops) return false;
       const parsed = q.question
         ? directMetric(m, q.question, intent)
         : parseIntent(m, [], "", intent);
@@ -313,6 +315,31 @@ export async function queryRequest(
           })
         : undefined;
       const parsed = follow ?? suggestion?.parsed ?? parseIntent(body, rows, q.question, base);
+      if (!("status" in parsed)) {
+        const issue = analysisProblem(body, parsed);
+        if (issue) fail(issue);
+        if (parsed.filters.length > 8 && !parsed.analysis?.pinGroup) fail("最多支持八个筛选条件");
+        if (parsed.hops) {
+          let concept = rows.find((r) => r.id === parsed.root)?.concept;
+          if (
+            !concept ||
+            parsed.term ||
+            parsed.metric ||
+            parsed.path ||
+            parsed.group ||
+            parsed.month ||
+            parsed.filters.length
+          )
+            fail("请单独指定起点和逐跳关系");
+          for (const hop of parsed.hops) {
+            const edge = body.relations.find((r) => r.id === hop.relation);
+            if (!edge || (hop.reverse ? edge.to : edge.from) !== concept)
+              fail("关系路径已失效或方向不连续");
+            concept = hop.reverse ? edge.from : edge.to;
+          }
+          if (parsed.target && parsed.target !== concept) fail("关系路径终点不匹配");
+        }
+      }
       if (previous && !("status" in parsed) && resolvedSql && !supportsMetric(body, parsed)) {
         resolvedSql = false;
         live = await check();
@@ -475,6 +502,44 @@ export async function queryRequest(
         ? await executeMetric(db, body, plan, intent)
         : executeIntent(body, rows, intent);
       const answer: Answer = result.answer;
+      if (
+        intent.metric &&
+        !intent.path &&
+        !intent.root &&
+        !intent.hops &&
+        !plan &&
+        answer.records?.length
+      ) {
+        const itemIds = new Set(answer.records.map((r) => r.id));
+        const byId = new Map(rows.map((r) => [r.id, r]));
+        const linked: NonNullable<Answer["paths"]> = [];
+        for (const id of itemIds) {
+          const row = byId.get(id);
+          if (!row) continue;
+          for (const relation of body.relations.filter((r) => r.from === row.concept)) {
+            for (const targetId of idsOf(row.values[relation.id])) {
+              const target = byId.get(targetId);
+              if (!target || target.concept !== relation.to) continue;
+              if (linked.length === 100) {
+                answer.truncated = true;
+                break;
+              }
+              linked.push([
+                {
+                  from: reference(body, row),
+                  to: reference(body, target),
+                  relation: relation.id,
+                  via: relation.label,
+                  reverse: false,
+                },
+              ]);
+            }
+            if (linked.length === 100) break;
+          }
+          if (linked.length === 100) break;
+        }
+        if (linked.length) answer.paths = linked;
+      }
       if (intent.term) {
         const [latest] = await db
           .select()
@@ -520,6 +585,9 @@ export async function queryRequest(
             revision: e.revision,
             assertion: x.assertion ?? undefined,
             candidate: x.id,
+            subject: c.subject,
+            predicate: c.predicate,
+            object: c.object,
             claim: refs.get(c.subject) + " → " + relation.label + " → " + refs.get(c.object),
             document: e.document,
             chunk: e.chunk,

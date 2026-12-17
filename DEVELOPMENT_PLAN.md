@@ -1,5 +1,9 @@
 # New Ontology 业务本体平台开发计划
 
+2026-12-17 · M14～M16 已交付模拟企业数据版本，详见[验收报告](docs/ontology/M1416_ACCEPTANCE.md)及[运行手册](docs/ontology/M1416_RUNBOOK.md)。
+
+2026-12-17 · [M14～M16 企业联调、建模质量与复杂分析](docs/ontology/M1416_PLAN.md)已启动。用户允许模拟企业数据，实施记录和验收按批次更新。
+
 2026-12-16 · [正式启动 M11～M13](docs/ontology/M1113_PLAN.md)。M11 负责 WeKnora 文档和 Auto-Ontology 目录协同建模，M12 负责受控 Text to QL 与多源查询，M13 负责一站式建模、审阅、发布与问答。具体工作见[任务清单](docs/ontology/BACKLOG.md#M11)，按[验收场景](docs/ontology/ACCEPTANCE.md#M11)逐批交付。
 
 2026-12-17 · M11～M13 本机开发与功能验收完成 24/24 项。详见[一站式验收与复跑](docs/ontology/M13_ACCEPTANCE.md)、[建模与审阅](docs/ontology/M11_M12_READ.md)、[中文问答与追问](docs/ontology/M12_LANGUAGE.md)和[外部 PostgreSQL 查询](docs/ontology/M12_EXTERNAL.md)。后续按授权安排企业同场景联调、两位业务用户试用及生产交付。

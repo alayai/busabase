@@ -183,6 +183,7 @@ export async function reviewImpact(
   });
   if (ai.catalog && (await discover(ai.catalog.source, run.report.bases)) !== ai.catalog.digest)
     fail("来源目录已更新，请重新生成");
+  for(const extra of ai.catalogs??[])if(await discover(extra.source)!==extra.digest)fail("附加目录已更新，请重新生成");
   const delta = compareModels(
     catalog.baseline,
     item.draft,
@@ -214,6 +215,7 @@ export async function reviewImpact(
     if (!fresh) fail("草稿已更新，请重新预览");
     await sourceFor(dbtx, modelId, source, true);
     if (ai.catalog && !run.report.bases) await sourceFor(dbtx, modelId, ai.catalog.source, true);
+    for(const extra of ai.catalogs??[])await sourceFor(dbtx,modelId,extra.source,true);
     await completedScan(dbtx, o, source, job);
     const [base] = await tx.select().from(ontCatalogs).where(scope).for("update");
     if (

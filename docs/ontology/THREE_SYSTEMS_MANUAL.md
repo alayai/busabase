@@ -1,5 +1,7 @@
 # New Ontology、Auto-Ontology、WeKnora 三系统手工联调
 
+多库联合建模、定时同步和采购对账的配置步骤见[M14～M16 运行手册](M1416_RUNBOOK.md)。
+
 第一次操作请打开[图文手工测试手册](MANUAL_TEST.md)。已有连接从 [Case 1](MANUAL_TEST.md#case1) 开始。从头接入按 [Case 6～8](MANUAL_TEST.md#case6) 操作，然后看 [Case 9～11](MANUAL_TEST.md#case9) 的建模、取证和修订。手册附有[隔离工作台启动步骤](MANUAL_TEST.md#sandbox)、可上传文档和[验收记录表](MANUAL_TEST.md#record)。
 
 ## M11

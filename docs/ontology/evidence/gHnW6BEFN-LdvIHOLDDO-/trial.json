@@ -1,0 +1,128 @@
+{
+  "build": "gHnW6BEFN-LdvIHOLDDO-",
+  "started": "2026-12-17T07:58:44.026Z",
+  "services": {
+    "weknora": "trial-18082",
+    "autoCatalog": "fixture",
+    "autoProbe": "read-only, separate from fixture",
+    "ollama": "qwen2.5:3b",
+    "postgres": "ontology_m11_qa",
+    "rustfs": "ontology-m11-qa"
+  },
+  "checks": [
+    {
+      "name": "分页同步、检查点重试、漂移重扫、重复与删除停用检测，数据库不保存正文",
+      "checkpoint": 16,
+      "unchanged": 12,
+      "delta": {
+        "added": 0,
+        "removed": 1,
+        "updated": 1,
+        "disabled": 1,
+        "unchanged": 9
+      }
+    },
+    {
+      "name": "目录契约与授权拒绝",
+      "pages": [
+        10,
+        2
+      ],
+      "batch": 2,
+      "invalid": [
+        "tenant",
+        "kb",
+        "disabled",
+        "document",
+        "chunk",
+        "revision",
+        "revoked"
+      ]
+    },
+    {
+      "name": "Edge 授权知识库同步",
+      "documents": 1,
+      "blocks": 1,
+      "checkpoint": 3
+    },
+    {
+      "name": "Edge 对象、属性与关系逐项关联目录和原句",
+      "mapped": 4,
+      "relationColumns": 2
+    },
+    {
+      "name": "Edge 搜索、勾选、合并目录与原文、本机推理、双来源重验和采纳",
+      "namespace": "m9212427a",
+      "objects": [
+        "物料",
+        "质量问题"
+      ],
+      "relation": "涉及",
+      "source": "auto",
+      "model": "qwen2.5:3b",
+      "catalogDigest": "1d8b843ef4609e60e9f27fbf134ac519f310949db52e42f4e9c25d5ceb835932",
+      "documentDigest": "d2ed24648e3a669d9c6815ae8ed86c8062060195926ff9c39889ffe71b66e27c"
+    },
+    {
+      "name": "M13 映射步骤刷新恢复、实际建表和校验"
+    },
+    {
+      "name": "Edge 自动映射仅修改编辑区，校验已匹配的表和业务键"
+    },
+    {
+      "name": "采纳后按来源检查目录与原文，变化及不可用状态分开呈现"
+    },
+    {
+      "name": "Edge 退回、失效审批、再提交、发布版本和采纳记录关联",
+      "actorRecorded": true,
+      "version": 1
+    },
+    {
+      "name": "签名计划与执行回执一致，原文范围已核对",
+      "format": "ontology.read.v1",
+      "steps": [
+        "root",
+        "relations",
+        "evidence"
+      ],
+      "receipt": {
+        "format": "ontology.read.v1",
+        "engine": "model",
+        "status": "answered",
+        "matched": 0,
+        "returned": 0,
+        "paths": 0,
+        "citations": 1,
+        "groups": 0,
+        "truncated": false
+      },
+      "compiledHash": "510a69c6fc65d6e147a19268364c0a02b132baeee3fe21ba95c15e8c93a0802a"
+    },
+    {
+      "name": "M12 approved claim and live evidence range rechecked",
+      "revision": "0",
+      "start": 38,
+      "end": 49,
+      "scope": "result"
+    },
+    {
+      "name": "独立发布步骤、文档勾选抽取、批准前后及撤权、中文计划与引用",
+      "version": 1,
+      "revision": 3,
+      "question": "M01 的文档证据",
+      "planHash": "16ba7ee001a95c033d7fb45a5ad60f752914bb1ce3b2e467b83aa889f667072d",
+      "engine": "model",
+      "citations": 1,
+      "negativeCitations": 0,
+      "edge": "159.0.4402.55"
+    },
+    {
+      "name": "日常工作台仅核对 Auto-Ontology 已授权目录读取",
+      "objects": 2
+    },
+    {
+      "name": "completed"
+    }
+  ],
+  "finished": "2026-12-17T07:59:26.878Z"
+}

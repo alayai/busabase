@@ -1,3 +1,4 @@
+import { verifyExplorer } from "./ontology-explorer.mjs";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -298,6 +299,10 @@ try {
       qty: x.qty,
     });
   ids.Q01 = await write(id, "issues", { issue: "Q01", description: "尺寸超差" });
+  const seeded=await call("get",{id});
+  const seededMaterial=seeded.live.rows.find(r=>r.id===ids.M01);
+  assert.ok(seededMaterial);
+  await call("write",{id,version:1,concept:"materials",row:seededMaterial.id,head:seededMaterial.head,values:{...seededMaterial.values,involves:[ids.Q01]}});
   const a = await write(m.id, "machines", { plant: "A", serial: "001", name: "空压机" });
   const b = await write(m.id, "machines", { plant: "B", serial: "001", name: "空压机" });
   const u = await write(m.id, "tech", { worker: "U1" }),
@@ -314,6 +319,25 @@ try {
   assert.equal(first.minor, 150000);
   assert.deepEqual(first.records.map((r) => r.label).sort(), ["采购订单 PO1", "采购订单 PO2"]);
   assert.equal(first.paths.filter((p) => p.length === 2).length, 3);
+  const hops = [
+    { relation: "vendor", reverse: true },
+    { relation: "parent", reverse: true },
+    { relation: "item", reverse: false },
+  ];
+  const multi = await call("query-plan", { id, intent: { root: ids.S01, hops } });
+  assert.equal(multi.compiled.graph.depth, 3);
+  const connected = await execute(id, multi);
+  assert.ok(connected.paths.length > 0 && connected.paths.every((p) => p.length === 3));
+  assert.equal(connected.count, new Set(connected.records.map((r) => r.id)).size);
+  await call("query-plan", { id, intent: { root: ids.S01, hops: [...hops, ...hops] } }, true);
+  await call(
+    "query-plan",
+    { id, intent: { root: ids.S01, hops: [{ relation: "vendor", reverse: false }] } },
+    true,
+  );
+  pass(
+    "M16 supplier to order to line to material, three directed hops, deduplication, wrong direction and excess depth rejected",
+  );
   const material = await ask(id, "2026年11月 M01 批准金额");
   assert.equal(material.minor, 150000);
   assert.deepEqual(material.records.map((r) => r.label).sort(), ["采购订单 PO1", "采购订单 PO2"]);
@@ -411,6 +435,9 @@ try {
   assert.equal(full.status, "answered");
   assert.equal(full.citations.length, 1);
   assert.match(full.citations[0].claim, /M01.*Q01/);
+  assert.equal(full.citations[0].subject, ids.M01);
+  assert.equal(full.citations[0].object, ids.Q01);
+  assert.equal(full.citations[0].predicate, "involves");
   assert.equal(full.citations[0].document, doc);
   assert.equal((await ask(id, "S01 供货明细")).paths.length, 6);
   const tools = (await rpc("tools/list", {})).result.tools;
@@ -446,6 +473,7 @@ try {
   await verifyPage(p.namespace);
   pass("Edge plan, answer, source recheck, certification, draft preview, mobile width");
   await benchmark(id, m.id);
+  await verifyExplorer({ url, p, m, ids, out, pass, call, publish });
   const certs = await call("query-catalog", { id });
   assert.equal(certs.metrics.find((x) => x.id === "amount").certified, true);
   await call("source-toggle", { id, source, disabled: true });

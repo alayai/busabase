@@ -31,6 +31,27 @@ const phases: Record<string, string> = {
   confirm: "复查目录",
   done: "同步完成",
 };
+type Clock={minutes:number;next?:string;last?:{id:string;state:string;at:string;counts?:Record<string,number>}};
+function Schedule({id,source,perform}:{id:string;source:string;perform:(fn:()=>Promise<void>)=>Promise<void>}){
+ const [value,set]=useState<Clock>();
+ const [error,warn]=useState(false);
+ useEffect(()=>{
+   const ctl=new AbortController();
+   const update=()=>request<Clock>("wk-sync-clock",{id,source},ctl.signal).then(v=>{if(!ctl.signal.aborted){set(v);warn(false)}}).catch(()=>{if(!ctl.signal.aborted)warn(true)});
+   void update();
+   const timer=setInterval(update,60000);
+   return ()=>{ctl.abort();clearInterval(timer)};
+ },[id,source]);
+ const last=value?.last;
+ return <div>
+  <label>自动同步间隔<select disabled={!value} value={value?.minutes??0} onChange={e=>{const minutes=Number(e.target.value);void perform(async()=>set(await request<Clock>("wk-sync-schedule",{id,source,minutes})))}}>
+   {[0,15,60,360,1440].map(v=><option value={v} key={v}>{v?"每 "+v+" 分钟":"关闭"}</option>)}
+  </select></label>
+  {error&&<p role="alert">无法读取同步安排</p>}
+  {value?.next&&<small>下次计划 {new Date(value.next).toLocaleString()} · 需要后台进程</small>}
+  {last&&<p role="status">最近通知 · {new Date(last.at).toLocaleString()} · {last.state==="failed"?"同步失败，请复核来源":Object.entries(label).filter(([k])=>k!=="unchanged").map(([k,t])=>t+" "+(last.counts?.[k]??0)).join(" · ")}</p>}
+ </div>
+}
 export function KnowledgeSync({
   id,
   source,
@@ -105,6 +126,7 @@ export function KnowledgeSync({
   return (
     <details className="wk-blocks">
       <summary>增量同步与变更建议</summary>
+      <Schedule id={id} source={source} perform={perform}/>
       <p>
         逐页比对当前知识库的文档和分块，只保存定位、修订和摘要。同步不调用模型。勾选变化的片段并核对后，可按当前目录重新生成建议。
       </p>

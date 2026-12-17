@@ -734,13 +734,45 @@ try {
     assert.equal(joined.value, 45);
     assert.equal(joined.count, 3);
     assert.equal(joined.fusion.duplicates, 2);
+    const alignment = joined.fusion.reconciliation.find(
+      (r) => r.source === "workspace" && r.object === "订单",
+    );
+    assert.deepEqual([alignment.present, alignment.missing, alignment.shared], [2, 1, 1]);
+    await call("pg-grant", { source: aSource, columns: ["order/private"] }, /SCOPE_DENIED/);
+    const access = await call("pg-controls", { source: aSource });
+    assert.ok(access.selected.includes("order/fee"));
+    const pendingGrant = await qPlan([aSource]);
+    await call("pg-grant", {
+      source: aSource,
+      columns: access.selected.filter((k) => k !== "order/fee"),
+    });
+    await execute(pendingGrant, /数据已变化/);
+    const maskedTotal = await execute(await qPlan([aSource]));
+    assert.equal(maskedTotal.value, null);
+    await call("pg-grant", { source: aSource, columns: access.selected });
+    const batchStart = Date.now();
+    await db`insert into ${db(reader)}.orders select n,'A','S01',2 from generate_series(100,6099) n`;
+    const paged = await execute(
+      await qPlan([aSource], false, { intent: { metric: "sum", offset: 6000 } }),
+    );
+    assert.equal(paged.value, 12010);
+    assert.equal(paged.count, 6001);
+    assert.equal(paged.records.length, 1);
+    await db`delete from ${db(reader)}.orders where id between 100 and 6099`;
+    pass(
+      "M14 PostgreSQL 6001 rows, last page=1, sum=12010, scoped column withdrawal and business-key comparison in " +
+        (Date.now() - batchStart) +
+        "ms",
+    );
     assert.ok(
       Object.values(joined.origins).some(
         (list) => list.includes("workspace") && list.includes(aSource),
       ),
     );
+    await call("query-plan",{previous:{trace:joined.trace,signature:joined.signature},question:"按订单号分组"},/数据已变化/);
+    const refreshed=await execute(await qPlan([aSource,bSource],true));
     const next = await call("query-plan", {
-      previous: { trace: joined.trace, signature: joined.signature },
+      previous: { trace: refreshed.trace, signature: refreshed.signature },
       question: "按订单号分组",
     });
     assert.equal((await execute(next)).groups.length, 3);
@@ -777,7 +809,19 @@ try {
       await page.getByText(/重复 2 条/).waitFor();
       await page.getByRole("button", { name: "执行计划", exact: true }).click();
       await page.locator(".oq-value").filter({ hasText: "45" }).waitFor();
+      await page.getByText("按业务键对账", { exact: true }).click();
+      await page.getByText(/订单 · 工作区 · 已有 2，缺少 1/).waitFor();
       await page.screenshot({ path: out + "external.png", fullPage: true });
+      await page.getByRole("button", { name: "建模建议", exact: true }).click();
+      const site = page.locator(".oi-source").filter({ hasText: "采购站点甲" }).first();
+      await site.getByText("管理表列授权", { exact: true }).click();
+      await site.getByLabel("orders.amount", { exact: true }).uncheck();
+      await site.getByRole("button", { name: "保存表列范围" }).click();
+      await page.getByText(/已更新查询授权/).waitFor();
+      assert.ok(!(await call("pg-controls", { source: aSource })).selected.includes("order/fee"));
+      await page.screenshot({ path: out + "m14-grants.png", fullPage: true });
+      await call("pg-grant", { source: aSource, columns: access.selected });
+      pass("M14 Edge table and column grant and source reconciliation");
     } finally {
       await web.close();
     }

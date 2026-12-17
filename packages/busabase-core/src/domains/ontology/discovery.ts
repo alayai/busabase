@@ -55,6 +55,8 @@ export type EvidenceMatch = {
   polarity: "positive" | "negative" | "uncertain";
 };
 export type SuggestionBasis = {
+  confidence?:{score:number;reasons:string[]};
+  related?:string[];
   id: string;
   label: string;
   rules?: { label: string; match: EvidenceMatch; status: "supported" | "conflict" }[];
@@ -67,7 +69,9 @@ export type Generation = {
   analysis?:{input:string;output:string;matches:number;notes:string[]};
   feedback?:{label:string;field:string;proposed:string;current:string}[];
   offered?:number;
-  provider: "Ollama";
+  provider: "Ollama"|"OpenAI-compatible";
+  catalogs?:{source:string;digest:string;kind:"auto"|"postgres"}[];
+  corrections?:string[];
   model: string;
   inputHash: string;
   outputHash: string;

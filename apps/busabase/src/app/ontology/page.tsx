@@ -34,6 +34,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { type Info, request, type Summary } from "./client";
 import { Designer, Mappings } from "./designer";
+import { Explorer } from "./explorer";
 import { Instances } from "./instances";
 import { Integrations } from "./integrations";
 import { AiHistory } from "./ai";
@@ -52,6 +53,8 @@ const tabs = [
   "文档与证据",
   "建模建议",
   "指标与问答",
+  "关系图谱",
+  "业务应用",
 ];
 const icons = [
   Network,
@@ -62,6 +65,8 @@ const icons = [
   BookOpenCheck,
   ScanSearch,
   ChartNoAxesCombined,
+  Network,
+  LayoutGrid,
 ];
 const blank: Model = { concepts: [], relations: [] };
 function download(name: string, data: Blob) {
@@ -107,6 +112,12 @@ function Workspace({ account }: { account?: Account }) {
   const [message, reason] = useState(""),
     [issues, setIssues] = useState<Issue[]>([]),
     [compare, setCompare] = useState(0);
+  const [jump,setJump]=useState<{concept:string;row?:Row}>();
+  function navigate(step:number,concept="",row?:Row){
+    if(!canVisit(step))return;
+    setJump(concept?{concept,row}:undefined);
+    setTab(step);
+  }
   const [preview, setPreview] = useState<Row[]>([]);
   const [previewCounts,setPreviewCounts]=useState<Record<string,number>>({});
   const [conflict, setConflict] = useState<Info>();
@@ -174,6 +185,7 @@ function Workspace({ account }: { account?: Account }) {
     setCompare(0);
     setRightVersion(0);
     if (reset) {
+      setJump(undefined);
       pick(data.model.draft.concepts[0]?.id ?? "");
       setTab(0);
       reason("");
@@ -198,7 +210,7 @@ function Workspace({ account }: { account?: Account }) {
         if (found) {
           await reload(found.id, true);
           const step=url.searchParams.get("step");
-          if(step!==null&&/^[0-7]$/.test(step)&&canVisit(Number(step)))setTab(Number(step));
+          if(step!==null&&/^[0-9]$/.test(step)&&canVisit(Number(step)))setTab(Number(step));
           else if(url.searchParams.has("discovery")&&editor)setTab(6);
           else if(url.searchParams.has("questions")&&(editor||reviewer||permitted("reader")||permitted("record")))setTab(7);
           else if (url.searchParams.has("node"))
@@ -211,7 +223,7 @@ function Workspace({ account }: { account?: Account }) {
     if([1,2].includes(i))return editor||reviewer;
     if(i===6)return editor||permitted("source")||permitted("export");
     if(i===5)return editor||reviewer||permitted("source");
-    if(i===7)return editor||reviewer||permitted("reader")||permitted("record");
+    if([7,8,9].includes(i))return editor||reviewer||permitted("reader")||permitted("record");
     return true;
   }
   useEffect(()=>{
@@ -278,6 +290,24 @@ function Workspace({ account }: { account?: Account }) {
       if (action === "restore") setTab(0);
       reason("");
     }, ok);
+  }
+  async function saveRecord(action:string,params:object){
+    if(!info||!model||!permitted("record"))return false;
+    return execute(async()=>{
+      const result=await request<{materialized?:boolean;id?:string}>(action,{...params,id:model.id,revision:model.revision});
+      if(result.materialized===false)throw Error("记录变更等待工作区审阅 · "+result.id);
+      const next=await request<Info>("get",{id:model.id,compact:true});
+      if(dirty){
+        if(next.model.revision!==model.revision||next.model.active!==model.active){
+          setConflict(next);
+          throw Error("记录已保存，模型已变化，请核对草稿并刷新");
+        }
+        setInfo({...info,live:next.live});
+      }else{
+        setInfo(next);setM(next.model.draft);
+      }
+      setJump(undefined);
+    },action==="delete"?"记录已归档":"记录已保存");
   }
   function check() {
     execute(async () => {
@@ -382,7 +412,7 @@ function Workspace({ account }: { account?: Account }) {
                   type="button"
                   key={t}
                   className={tab === i ? "active" : ""}
-                  onClick={() => setTab(i)}
+                  onClick={() => navigate(i)}
                 >
                   <Icon size={16} />
                   {t}
@@ -995,7 +1025,7 @@ function Workspace({ account }: { account?: Account }) {
             </section>
           )}
           {tab === 7 && (
-            <Questions
+            <Questions initialRoot={jump?.row?.id} graph={(row)=>navigate(8,row.concept,row)}
               key={model.id + model.active}
               info={info}
               draft={m}
@@ -1017,6 +1047,8 @@ function Workspace({ account }: { account?: Account }) {
               }}
             />
           )}
+          {tab===8&&<Explorer key={model.id+"-"+model.active} info={info} initial={jump} navigate={navigate} />}
+          {tab===9&&<Instances key={model.id+"-"+model.active} info={info} app={{scope:JSON.stringify([account?.space,account?.subject,model.id]),initial:jump,navigate}} readOnly={!permitted("record")} run={saveRecord}/>}
           {tab === 3 && (
             <Instances
               key={model.id + "-" + model.active}

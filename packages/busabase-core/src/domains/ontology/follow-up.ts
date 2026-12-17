@@ -9,6 +9,8 @@ export function followUp(m: Model, previous: Intent, question: string): Intent |
     .replace(/(?:呢|怎么样)$/, "")
     .trim();
   const next = { ...previous, offset: 0 };
+  if(previous.analysis?.pinGroup&&!/^(?:查看|核验|补充|显示)?(?:文档)?(?:证据|依据|原文)$/.test(text))
+    return refuse("请从上一轮完整趋势报告继续调整分析条件","clarify");
   const metric = m.measures?.find((v) => v.id === previous.metric);
   if (nonQuery(text) || previous.candidate || previous.term)
     return refuse("该操作或上次查询不支持追问");
@@ -21,10 +23,13 @@ export function followUp(m: Model, previous: Intent, question: string): Intent |
   if (!metric) return refuse("请基于指标结果追问月份、筛选或分组", "clarify");
   const month = text.match(/^(?:(\d{4})\s*(?:年|[-/])\s*)?(\d{1,2})\s*月?$/);
   if (month && (month[1] || text.endsWith("月"))) {
-    const year = month[1] ?? previous.month?.slice(0, 4);
+    const year = month[1] ?? previous.month?.slice(0, 4) ?? previous.analysis?.to.slice(0, 4);
     if (!year || !metric.timeField || Number(month[2]) < 1 || Number(month[2]) > 12)
       return refuse("请核实统计年份、月份和指标日期字段", "clarify");
-    return { ...next, month: year + "-" + month[2].padStart(2, "0") };
+    const label = year + "-" + month[2].padStart(2, "0");
+    if (previous.analysis)
+      return { ...next, analysis: { ...previous.analysis, from: label, to: label } };
+    return { ...next, month: label };
   }
   if (/^(?:取消分组|不分组|看总计)$/.test(text)) return { ...next, group: undefined };
   const c = m.concepts.find((c) => c.id === metric.concept);

@@ -17,6 +17,14 @@ export type FusionSummary = {
   sources: { id: string; name: string; objects: string[]; records: number }[];
   unique: number;
   duplicates: number;
+  reconciliation?: {
+    object: string;
+    source: string;
+    present: number;
+    missing: number;
+    onlyHere: number;
+    shared: number;
+  }[];
   conflicts: { object: string; fields: string[]; sources: string[] }[];
 };
 export type Feed = {
@@ -151,6 +159,28 @@ export function fuse(m: Model, local: Row[], feeds: Feed[], workspace: boolean) 
       });
   }
   const rows = Array.from(byKey.values());
+  const sources = [...(workspace ? ["workspace"] : []), ...feeds.map((f) => f.id)];
+  summary.reconciliation = m.concepts.flatMap((c) => {
+    const keys = rows.filter((r) => r.concept === c.id).map((r) => provenance.get(r.id)!);
+    return sources
+      .filter(
+        (id) =>
+          id === "workspace" ||
+          feeds.some((f) => f.id === id && f.tables.some((t) => t.concept === c.id)),
+      )
+      .map((id) => {
+        const found = keys.filter((x) => x.includes(id));
+        const shared = found.filter((x) => x.length > 1).length;
+        return {
+          object: c.label,
+          source: id,
+          present: found.length,
+          missing: keys.length - found.length,
+          onlyHere: found.length - shared,
+          shared,
+        };
+      });
+  });
   summary.unique = rows.length;
   if (checkRows(m, rows).length) throw Error("EXTERNAL_CONSTRAINT");
   return { rows, summary, provenance };

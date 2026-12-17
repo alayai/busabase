@@ -37,6 +37,9 @@ import { listJobs, type Owner, runJob, startExtraction } from "./extraction";
 import { sourceInput, templateSchema } from "./knowledge";
 import {wkId} from "./weknora-browser";
 import {syncDocuments} from "./wk-sync";
+import {schedule} from "./schedule";
+import {modelProfile,profilesAI} from "./inference";
+import {assess,reuseCorrections,qualityKeys,evaluateQuality} from "./quality";
 import {reviewImpact} from "./wk-review";
 import {browseWk} from "./connectors";
 import { fail } from "./merge";
@@ -58,6 +61,7 @@ const windowInput = z.strictObject({
   fingerprint:z.string().length(64).optional(),
 });
 const action = z.enum([
+  "wk-sync-schedule","wk-sync-clock","wk-sync-tick","pg-controls","pg-grant",
   "wk-sync-start","wk-sync-step","wk-sync-status","wk-sync-retry","wk-sync-cancel",
   "wk-sync-impact","wk-sync-apply",
   "wk-documents","wk-chunks","wk-preview",
@@ -93,6 +97,13 @@ const params = z
   .object({
     id,
     action,
+    minutes:z.union([z.literal(0),z.literal(15),z.literal(60),z.literal(360),z.literal(1440)]).optional(),
+    columns:z.array(id).max(2000).optional(),
+    extraCatalogs:z.array(id).max(2).default([]),
+    inference:id.optional(),
+    receiver:z.string().length(64).optional(),
+    useCorrections:z.boolean().default(false),
+    standard:z.array(z.string().trim().min(1).max(500)).min(1).max(2000).optional(),
     after:id.optional(),
     page:z.number().int().min(1).max(10000).default(1),
     keyword:z.string().trim().max(120).default(""),
@@ -180,6 +191,28 @@ export async function integrate(db: DbInstance, item: Item, actor: string, raw: 
     o = { space, modelId, actor };
   const sourceWhere = and(eq(ontSources.space, space), eq(ontSources.modelId, modelId));
   switch (q.action) {
+    case "wk-sync-schedule":
+    case "wk-sync-clock":
+    case "wk-sync-tick":return schedule(db,o,id.parse(q.source),q.action,q.minutes);
+    case "pg-controls":
+    case "pg-grant":{
+      const s=await sourceFor(db,modelId,id.parse(q.source));
+      const c=configured(s);
+      if(c.kind!=="postgres")return unavailable("BAD_SOURCE");
+      const tables=resolveProfile(c).queryTables?.filter(t=>t.model===modelId&&t.schema===c.schema);
+      if(!tables?.length)return unavailable("SCOPE_DENIED");
+      const choices=tables.map(t=>({name:t.table,concept:t.concept,fields:Object.entries(t.fields).map(([key,column])=>({key:t.concept+"/"+key,column}))}));
+      const allowed=choices.flatMap(t=>t.fields.map(f=>f.key));
+      if(q.action==="pg-grant"){
+        if(!q.columns||q.columns.some(k=>!allowed.includes(k)))return unavailable("SCOPE_DENIED");
+        const selected=[...new Set(q.columns)].sort();
+        const [saved]=await db.update(ontSources).set({config:{...s.config,columns:selected,scopeRevision:crypto.randomUUID()}})
+          .where(and(sourceWhere,eq(ontSources.id,s.id),isNull(ontSources.disabled),sql`${ontSources.config}=${JSON.stringify(s.config)}::jsonb`)).returning();
+        if(!saved)fail("连接已变化，请重新加载");
+        return {selected,choices};
+      }
+      return {choices,selected:s.config.columns??allowed};
+    }
     case "wk-sync-impact":
     case "wk-sync-apply":
       return reviewImpact(db,item,o,id.parse(q.source),id.parse(q.job),q,async (catalog,bases)=>(await discover(db,item,catalog,bases)).artifact);
@@ -196,6 +229,11 @@ export async function integrate(db: DbInstance, item: Item, actor: string, raw: 
       if(!saved?.report.ai?.applied)fail("未找到采纳记录");
       const ai=saved.report.ai;
       const changes=[];
+      for(const ref of ai.catalogs??[]){
+        const label:string="附加目录 "+(changes.length+1);
+        try{const fresh=await discover(db,item,ref.source);changes.push({label,state:fresh.artifact===ref.digest?"unchanged":"changed"})}
+        catch{changes.push({label,state:"unavailable"})}
+      }
       if(ai.catalog){
         try{
           const fresh=await discover(db,item,ai.catalog.source,saved.report.bases);
@@ -302,6 +340,7 @@ export async function integrate(db: DbInstance, item: Item, actor: string, raw: 
           sql`${ontImports.revision} < ${revision}`))
         .orderBy(desc(ontImports.revision),desc(ontImports.id)).limit(10).offset((q.page-1)*10);
       return rows.filter(r=>r.report.ai?.applied&&r.report.ai.applied.revision<=revision).map(({report,...rest})=>({...rest,
+        ...(q.standard?{evaluation:evaluateQuality(qualityKeys(report.model),q.standard,Math.max(report.ai!.offered??0,report.ai!.applied!.paths.length),report.ai!.applied!.paths.length)}:{}),
         adjustments:report.adjustments?.filter(a=>a.revision<=revision),ai:{...report.ai,
         feedback:changesSinceApproval(report,body)}}));
     }
@@ -337,11 +376,12 @@ export async function integrate(db: DbInstance, item: Item, actor: string, raw: 
             settings = {endpoint, tenant, scope, auth};
           } catch { ready = false; }
         }
-        return [{ id: s.id, name: s.name, kind: s.kind, disabled: !!s.disabled, ready, settings, databaseName: s.config.databaseName }];
+        const queryOnly=s.kind==="postgres"&&ready&&safe(()=>{const c=configured(s);return c.kind==="postgres"&&!!resolveProfile(c).queryTables});
+        return [{ id: s.id, name: s.name, kind: s.kind, disabled: !!s.disabled, ready, settings,queryOnly, databaseName: s.config.databaseName }];
       });
       const visible = new Set(connections.map(c=>c.id));
       const manage=!teamMode()||!!(teamScope()?.roles.includes("source") && teamScope()?.sources.includes("*"))
-      return { aiModel:localModel(), docs:manage?docs:[], connections, registry:manage?registry():[], jobs: (await listJobs(db,o)).filter(j=>!teamMode() || visible.has(String(j.source))) };
+      return { aiModel:localModel(),inference:profilesAI().map(p=>({provider:p.provider,id:p.id,model:p.model,receiver:hash(p),host:p.provider==="Ollama"?"本机":new URL(p.url).host})), docs:manage?docs:[], connections, registry:manage?registry():[], jobs: (await listJobs(db,o)).filter(j=>!teamMode() || visible.has(String(j.source))) };
     }
     case "doc-create": {
       if (!q.data?.trim() || q.data.length > 180000 || !q.name)
@@ -633,6 +673,29 @@ async function exchange(db: DbInstance, item: Item, o: Owner, q: Params, signal?
       const bases = q.bases ? [...new Set(q.bases)].sort() : undefined;
       const origin = bases ? "base/"+hash(bases) : q.source;
       const catalog=origin ? {source:origin,...await discover(db,item,origin,bases)} : undefined;
+      const extras:NonNullable<NonNullable<Proposal["ai"]>["catalogs"]>=[];
+      const selection=modelProfile(q.inference);
+      if(q.extraCatalogs.length){
+        if(!q.source||!catalog||new Set([q.source,...q.extraCatalogs]).size!==q.extraCatalogs.length+1)fail("请指定互不重复的主目录和附加目录");
+        for(const sourceId of q.extraCatalogs){
+          const fresh=await discover(db,item,sourceId);
+          const target=catalog.report;
+          for(const c of fresh.report.model.concepts){
+            if(target.model.concepts.some(other=>other.label.normalize("NFKC").trim().toLowerCase()===c.label.normalize("NFKC").trim().toLowerCase())){
+              const original=c.label;
+              c.label=original.slice(0,78)+" · 目录"+(extras.length+2);
+              target.loss.push(original+" 同名对象保持独立，请对照来源确认实体粒度");
+            }
+            target.model.concepts.push(c);
+          }
+          target.model.relations.push(...fresh.report.model.relations);
+          target.sourceMap={...target.sourceMap,...fresh.report.sourceMap};
+          target.loss.push(...fresh.report.loss);
+          target.profiles.push(...fresh.report.profiles);
+          target.links.push(...fresh.report.links);
+          extras.push({source:sourceId,digest:fresh.artifact,kind:fresh.report.format==="Auto-Ontology"?"auto":"postgres"});
+        }
+      }
       if(q.evidence && q.documents)fail("请只提交一组证据");
       const contexts: Awaited<ReturnType<typeof evidenceWindow>>[]=[];
       for (const ref of q.documents??(q.evidence?[q.evidence]:[])) {
@@ -642,23 +705,32 @@ async function exchange(db: DbInstance, item: Item, o: Owner, q: Params, signal?
         contexts.push(context);
       }
       const origins=[...new Set(contexts.map(c=>c.evidence.source))].sort();
-      const pinned=hash([localModel(),catalog?.artifact??"",item.revision]);
+      const pinned=hash([selection??localModel(),catalog?.artifact??"",extras,item.revision]);
+      if(selection?.provider==="OpenAI-compatible"&&q.receiver!==hash(selection))fail("模型接收方发生变化，请重新核对");
       if(lease&&q.pinned!==pinned)return unavailable("SOURCE_CHANGED");
       if(q.action==="ai-queue"){
-        if(!localModel())return unavailable("AI_DISABLED");
-        const sources = [...origins, ...(q.source ? [q.source] : [])].sort();
+        if(!selection&&!localModel())return unavailable("AI_DISABLED");
+        const sources = [...origins,...q.extraCatalogs, ...(q.source ? [q.source] : [])].sort();
         // The enqueue transaction holds the model lock. Take source locks after
         // discovery so a concurrent switch cannot enqueue work on a retired DB.
         for (const source of sources) await sourceFor(db, modelId, source, true);
         return enqueue(db,o,item.revision,id.parse(q.key),sources,
           {action:"ai-preview",id:modelId,revision:item.revision,goal:q.goal,consent:true,advanced:q.advanced,bases,pinned,
-            source:q.source,documents:q.documents,evidence:q.evidence});
+            source:q.source,documents:q.documents,evidence:q.evidence,extraCatalogs:q.extraCatalogs,inference:q.inference,receiver:q.receiver,useCorrections:q.useCorrections});
       }
-      report=await generate(q.goal,catalog,contexts,signal,q.advanced,lease?.progress);
+      await assertNodePermission(modelId,"write");
+      for(const source of [...origins,...q.extraCatalogs,...(q.source?[q.source]:[])])await sourceFor(db,modelId,source);
+      report=await generate(q.goal,catalog,contexts,signal,q.advanced,lease?.progress,q.inference);
+      if(report.ai&&extras.length)report.ai.catalogs=extras;
       if(report.ai?.catalog&&catalog)
         report.ai.catalog.kind=bases?"base":catalog.report.format==="Auto-Ontology"?"auto":"postgres";
       report.loss.push(...duplicateHints(report.model,item.draft));
-      source="ai/"+hash([origin??"",origins.length>1?origins:origins[0]??""]);
+      source="ai/"+hash([origin??"",origins.length>1?origins:origins[0]??"",...(extras.length?[q.extraCatalogs]:[])]);
+      if(q.useCorrections){
+        const [prior]=await db.select({report:ontImports.report}).from(ontImports).where(and(eq(ontImports.space,space),eq(ontImports.modelId,modelId),eq(ontImports.source,source),eq(ontImports.status,"applied"))).orderBy(desc(ontImports.revision)).limit(1);
+        if(prior)reuseCorrections(report,prior.report,item.draft);
+      }
+      assess(report,item.draft);
       artifact=hash([report.ai,report.model]);
       await assertNodePermission(modelId,"write");
       if (origin && !bases) await sourceFor(db,modelId,origin);
@@ -687,7 +759,7 @@ async function exchange(db: DbInstance, item: Item, o: Owner, q: Params, signal?
         const [current]=await tx.select({id:ontModels.id}).from(ontModels).where(and(eq(ontModels.space,space),
           eq(ontModels.id,modelId),eq(ontModels.revision,item.revision),isNull(ontModels.pending))).for("share");
         if(!current)unavailable("VERSION_CHANGED");
-        const ids=[...references(report.ai).map(r=>r.source),report.bases?undefined:report.ai.catalog?.source];
+        const ids=[...references(report.ai).map(r=>r.source),...(report.ai.catalogs??[]).map(r=>r.source),report.bases?undefined:report.ai.catalog?.source];
         for(const sourceId of ids)if(sourceId)await sourceFor(tx as unknown as DbInstance,modelId,sourceId,true);
       }
       await tx.insert(ontImports).values({id:run,modelId,space,source,revision:item.revision,hash:artifact,report});
@@ -702,6 +774,7 @@ async function exchange(db: DbInstance, item: Item, o: Owner, q: Params, signal?
   if (source.startsWith("ai/")) {
     const ai=report.ai;
     if (!ai) fail("缺失建模记录，请重新生成");
+    for(const extra of ai.catalogs??[])if((await discover(db,item,extra.source)).artifact!==extra.digest)fail("附加目录已更新，请重新生成");
     if (ai.catalog) {
       const fresh=await discover(db,item,ai.catalog.source,report.bases);
       if (fresh.artifact!==ai.catalog.digest) fail("来源目录已更新，请重新生成");
@@ -740,7 +813,7 @@ async function exchange(db: DbInstance, item: Item, o: Owner, q: Params, signal?
     if (!locked) fail("草稿已更新，请重新预览");
     if (!source.includes("/")) await sourceFor(tx as unknown as DbInstance, modelId, source, true);
     if (source.startsWith("ai/") && report.ai) {
-      const refs=[...references(report.ai).map(r=>r.source), report.bases?undefined:report.ai.catalog?.source];
+      const refs=[...references(report.ai).map(r=>r.source),...(report.ai.catalogs??[]).map(r=>r.source), report.bases?undefined:report.ai.catalog?.source];
       for (const ref of refs) if(ref) await sourceFor(tx as unknown as DbInstance,modelId,ref,true);
       report.ai.applied={actor:o.actor,paths:[...new Set(q.selected)],revision:item.revision+1,acknowledged:requiredReviews(report.ai,q.selected),reason:q.reason};
     }

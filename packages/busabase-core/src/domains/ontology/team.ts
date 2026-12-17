@@ -266,6 +266,7 @@ async function manage(m: Member, action: string, raw: Record<string, unknown>) {
 }
 const permits: Record<string, string[]> = {
   modeler: [
+    "wk-sync-clock","wk-sync-tick","wk-sync-schedule",
     "create",
     "save",
     "check",
@@ -296,7 +297,7 @@ const permits: Record<string, string[]> = {
     "candidate-decide",
   ],
   reviewer: ["reject", "publish", "restore", "candidate-approve", "metric-certify", "ai-history", "ai-context","ai-recheck"],
-  source: ["doc-create", "source-add", "source-toggle", "source-probe", "auto-databases"],
+  source: ["pg-controls","pg-grant","doc-create", "source-add", "source-toggle", "source-probe", "auto-databases"],
   record: ["write", "delete"],
   export: ["export-model", "export-draft"],
   reader: ["query-catalog", "query-plan", "query-execute", "query-cancel", "query-ask", "download"],
@@ -345,6 +346,7 @@ export async function teamRequest<T>(
               ? read || agent
               : m.roles.some((r) => permits[r]?.includes(action));
     if (!allowed) deny();
+    if((action==="pg-grant"||action==="pg-controls")&&(!m.sources.includes("*")||!m.models.includes("*")))deny();
     if (action === "export-draft" && !(elevated && role("export"))) deny();
     if(action.startsWith("wk-sync-")&&(!m.models.includes("*")||!m.sources.includes("*")))deny();
     if (

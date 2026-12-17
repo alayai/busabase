@@ -71,6 +71,38 @@ export function groundProposal(report: Proposal, contexts: ChangeWindow[], catal
         }
       }
       // Require a complete declarative formula and an exact object/field match.
+      const ratio = text.match(
+        /^指标([\p{L}\p{N}_-]{1,40}?)(?:定义为|等于|为)(.+?)等于([\p{L}\p{N}_-]{1,36})的占比$/u,
+      );
+      if (ratio && !c.abstract) {
+        const field = c.props.find((p) =>
+          [owner + normalize(p.label), owner + "的" + normalize(p.label)].includes(ratio[2]),
+        );
+        if (field && (field.kind === "text" || field.kind === "select")) {
+          const value =
+            field.kind === "select"
+              ? field.choices.find((x) => normalize(x) === ratio[3])
+              : line.original.match(/等于([\p{L}\p{N}_-]{1,36})的占比/u)?.[1];
+          if (value) {
+            const key = ratio[1],
+              group = metrics.get(key) ?? [];
+            group.push({
+              item: {
+                id: hashId("ai-v1", "metric", owner, key),
+                label: key,
+                concept: c.id,
+                field: field.id,
+                fn: "ratio",
+                unit: "%",
+                numerator: { field: field.id, op: "eq", value },
+              },
+              match: line.match,
+            });
+            metrics.set(key, group);
+          }
+        }
+        continue;
+      }
       const formula = text.match(
         /^指标([\p{L}\p{N}_-]{1,40}?)(?:定义为|等于|为)(.+?)的(总和|合计|平均值|计数)$/u,
       );
@@ -124,7 +156,10 @@ export function groundProposal(report: Proposal, contexts: ChangeWindow[], catal
     const target = existing ?? first;
     const conflict = group.some(
       ({ item }) =>
-        item.concept !== target.concept || item.field !== target.field || item.fn !== target.fn,
+        item.concept !== target.concept ||
+        item.field !== target.field ||
+        item.fn !== target.fn ||
+        canonical(item.numerator) !== canonical(target.numerator),
     );
     if (!existing) {
       if (conflict || (m.measures?.length ?? 0) >= 100) {
@@ -157,6 +192,31 @@ export function groundProposal(report: Proposal, contexts: ChangeWindow[], catal
     }
   }
   const slots = contexts.flatMap((w, index) => readSlots(m, w).map((slot) => ({ ...slot, index })));
+  for (const r of m.relations) {
+    const from = m.concepts.find((c) => c.id === r.from),
+      to = m.concepts.find((c) => c.id === r.to);
+    if (!from || !to || from === to) continue;
+    for (const line of lines) {
+      const text = body(line.text);
+      if (!text.startsWith(normalize(to.label))) continue;
+      const tail = text.slice(normalize(to.label).length);
+      for (const prefix of ["必须", "可以", "允许", "只能", "可", ""]) {
+        if (!tail.startsWith(prefix + normalize(r.label))) continue;
+        const end = tail.slice(prefix.length + normalize(r.label).length);
+        if (
+          ["一个", "多个", "一条", "多条", "单个"].some((x) => end === x + normalize(from.label))
+        ) {
+          rules.push({
+            id: r.id,
+            label: [to.label, r.label, from.label].join(" → "),
+            match: line.match,
+            conflict: "文档方向与建议相反，需复核关系端点",
+          });
+          break;
+        }
+      }
+    }
+  }
   const groups = new Map<string, typeof slots>();
   for (const s of slots) {
     const key = s.id + "/" + s.field;

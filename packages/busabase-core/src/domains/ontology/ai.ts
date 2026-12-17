@@ -1,7 +1,8 @@
 import "server-only";
+import { modelProfile, type Inference } from "./inference";
 import type { DbInstance } from "../../db";
 import { buildBasis, completeText, sliceEvidence } from "./ai-evidence";
-import {groundProposal} from "./ai-grounding";
+import { groundProposal } from "./ai-grounding";
 import { applySemantic, semanticInput } from "./ai-analysis";
 import { compileSuggestion, constrainRequest, generationSchema } from "./ai-model";
 import { sourceFor } from "./assertions";
@@ -75,22 +76,40 @@ export async function chat(
   content: string,
   format: object,
   signal?: AbortSignal,
+  profile?: Inference,
 ) {
   const timeout = AbortSignal.timeout(150000);
   let raw: unknown;
   try {
-    const response = await fetch("http://127.0.0.1:11434/api/chat", {
+    const compatible = profile?.provider === "OpenAI-compatible";
+    const response = await fetch(compatible ? profile.url : "http://127.0.0.1:11434/api/chat", {
       method: "POST",
       redirect: "error",
       cache: "no-store",
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-      headers: { "content-type": "application/json" },
+      headers: {
+        "content-type": "application/json",
+        ...(compatible && profile.credentialRef
+          ? { Authorization: "Bearer " + process.env[profile.credentialRef] }
+          : {}),
+      },
       body: JSON.stringify({
         model,
         stream: false,
-        think: false,
-        format,
-        options: { temperature: 0, seed: 17, num_ctx: 8192, num_predict: 2200 },
+        ...(compatible
+          ? {
+              temperature: 0,
+              max_tokens: 2200,
+              response_format: {
+                type: "json_schema",
+                json_schema: { name: "ontology", strict: true, schema: format },
+              },
+            }
+          : {
+              think: false,
+              format,
+              options: { temperature: 0, seed: 17, num_ctx: 8192, num_predict: 2200 },
+            }),
         messages: [
           { role: "system", content: rules },
           { role: "user", content },
@@ -102,6 +121,12 @@ export async function chat(
       return unavailable("AI_UNAVAILABLE");
     }
     const reply = await response.json();
+    if (compatible) {
+      const first = reply.choices?.[0];
+      if (first?.finish_reason !== "stop" || typeof first.message?.content !== "string")
+        throw Error();
+      return JSON.parse(first.message.content);
+    }
     if (!reply.done || reply.done_reason === "length" || typeof reply.message?.content !== "string")
       throw Error();
     raw = JSON.parse(reply.message.content);
@@ -117,8 +142,10 @@ export async function generate(
   signal?: AbortSignal,
   advanced = false,
   progress?: () => Promise<void>,
+  selection?: string,
 ) {
-  const model = localModel();
+  const profile = modelProfile(selection);
+  const model = profile?.model ?? localModel();
   if (!model) return unavailable("AI_DISABLED");
   const data = catalog ? structuredClone(catalog.report.model) : undefined;
   data?.concepts.sort((a, b) => a.label.localeCompare(b.label, "zh-CN"));
@@ -144,15 +171,15 @@ export async function generate(
   if (content.length > 6000 || (data?.concepts.length ?? 0) > 12) return unavailable("AI_LIMIT");
   if (data && !data.concepts.some((c) => c.props.length)) return unavailable("AI_SCOPE");
   const format = generationSchema(data);
-  const raw = await chat(model, rules, content, format, signal);
+  const raw = await chat(model, rules, content, format, signal, profile);
   try {
     const constrained = catalog ? { raw, warnings: [] } : constrainRequest(raw, goal);
     const proposal = compileSuggestion(constrained.raw, catalog?.report);
     proposal.loss.push(...constrained.warnings);
     proposal.ai = {
-      provider: "Ollama",
+      provider: profile?.provider ?? "Ollama",
       model,
-      inputHash: hash([model, format, rules, content]),
+      inputHash: hash([profile?.id ?? "local", model, format, rules, content]),
       outputHash: hash(raw),
       ...(catalog ? { catalog: { source: catalog.source, digest: catalog.artifact } } : {}),
       ...(contexts.length === 1 ? { evidence: contexts[0].evidence } : {}),
@@ -169,6 +196,7 @@ export async function generate(
         request.content,
         request.format,
         signal,
+        profile,
       );
       const details = applySemantic(proposal, analysis, request.lines, goal, !!catalog);
       const fresh = buildBasis(proposal, contexts);
@@ -190,7 +218,7 @@ export async function generate(
         output: hash(analysis),
       };
     }
-    groundProposal(proposal,contexts,catalog?.report.model);
+    groundProposal(proposal, contexts, catalog?.report.model);
     return proposal;
   } catch (e) {
     if (e instanceof Error && "code" in e) throw e;

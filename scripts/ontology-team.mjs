@@ -295,12 +295,26 @@ try {
   const firstPage=await c.call("instance-page",instance);
   assert.equal(firstPage.total,1);
   assert.equal(firstPage.metrics.total,101);
+  await c.p.goto(origin+"/ontology?node="+left.id+"&step=9");
+  await c.p.locator(".ov-app tbody").filter({hasText:"A001"}).waitFor();
+  assert.ok(await c.p.getByRole("button",{name:"新增实例",exact:true}).isDisabled());
+  await c.p.locator(".ov-app tbody button").first().click();
+  assert.ok(await c.p.getByRole("button",{name:"保存实例",exact:true}).isDisabled());
+  await c.p.getByRole("button",{name:"查看关系图谱",exact:true}).click();
+  await c.p.locator(".ox aside h3").filter({hasText:"A001"}).waitFor();
+  await c.call("write",{...instance,row:left.row,head:firstPage.rows[0].head,values:{price:103}},403);
+  pass("M17/M18 reader navigates to graph, create and save disabled, write API rejected");
   await d.call("instance-page",instance,404);
   assert.equal((await a.call("list")).models.length, 1);
   assert.equal((await c.call("query-ask", { ...model, question: "总价" })).value, 101);
   assert.equal((await d.call("query-ask", { id: right.id, question: "总价" })).value, 202);
   await d.call("get", model, 404);
   await c.call("save", model, 403);
+  for(const action of ["wk-sync-clock","wk-sync-tick","wk-sync-schedule","pg-controls","pg-grant"]){
+    await c.call(action,model,403);
+    await b.call(action,model,403);
+  }
+  pass("M14 reader and reviewer denied schedule and PostgreSQL authorization changes");
   await c.call("export-model", model, 403);
   for (const action of ["base-page","ai-context","ai-preview","ai-history","ai-queue","ai-step","ai-jobs","ai-result","ai-retry","ai-cancel"])
     await c.call(action, model, 403);
@@ -447,6 +461,14 @@ try {
   const masked=await restricted.call("instance-page",{...instance,refs:[left.row]});
   assert.equal(masked.rows.length,1);
   assert.ok(!JSON.stringify(masked).includes("price"));
+  await restricted.p.goto(origin+"/ontology?node="+left.id+"&step=9");
+  await restricted.p.locator(".ov-app tbody").filter({hasText:"A001"}).waitFor();
+  assert.doesNotMatch(await restricted.p.locator(".ov-app").innerText(),/价格|总价|101/);
+  await restricted.p.locator(".ov-app tbody button").first().click();
+  await restricted.p.getByRole("button",{name:"查看关系图谱",exact:true}).click();
+  await restricted.p.locator(".ox aside h3").filter({hasText:"A001"}).waitFor();
+  assert.doesNotMatch(await restricted.p.locator(".ox aside").innerText(),/价格|总价|101/);
+  pass("M17/M18 restricted column and metric hidden across app and graph");
   assert.equal((await restricted.call("instance-page",{...instance,search:"101"})).total,0);
   assert.equal((await restricted.call("instance-page",instance)).metrics.total,undefined);
   pass("M9 paged rows and aggregates honor tenant, denied row and denied column grants");

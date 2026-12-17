@@ -3,7 +3,7 @@ import { formula, glossary, reference, graphLimits, type Answer, type Intent } f
 
 export type Engine = "postgres" | "model";
 export type ReadPlan = {
-  federation?:import("./fusion").FusionSummary;
+  federation?: import("./fusion").FusionSummary;
   retrieval?: {
     scope: "candidate" | "result" | "publication";
     state: "approved";
@@ -49,7 +49,21 @@ export function compileReadPlan(m: Model, rows: Row[], intent: Intent, engine: E
   if (root) {
     steps.push({ operation: "root", description: "限定起点 · " + reference(m, root).label });
   }
-  if (path) {
+  if (intent.hops) {
+    steps.push({
+      operation: "relations",
+      description: intent.hops
+        .map((h) => {
+          const r = m.relations.find((r) => r.id === h.relation)!;
+          return [
+            concept(h.reverse ? r.to : r.from),
+            h.reverse ? r.inverse : r.label,
+            concept(h.reverse ? r.from : r.to),
+          ].join(" → ");
+        })
+        .join(" · "),
+    });
+  } else if (path) {
     const step = (id: string, reverse: boolean) => {
       const edge = m.relations.find((r) => r.id === id);
       if (!edge) throw Error("UNKNOWN_RELATION");
@@ -74,7 +88,29 @@ export function compileReadPlan(m: Model, rows: Row[], intent: Intent, engine: E
       description: "查询直接关联" + (intent.target ? " · " + concept(intent.target) : ""),
     });
   }
-  if (metric)
+  if (intent.analysis) {
+    parameters.push(
+      { label: "分析期间", value: intent.analysis.from + " 至 " + intent.analysis.to },
+      { label: "筛选方式", value: intent.analysis.logic === "all" ? "同时满足" : "任一满足" },
+    );
+    if (intent.group)
+      parameters.push({
+        label: "末月排名",
+        value:
+          { value: "指标值", mom: "环比", yoy: "同比" }[intent.analysis.order] +
+          "前 " +
+          intent.analysis.top,
+      });
+    steps.push({
+      operation: "aggregate",
+      description: intent.analysis.metrics
+        .map((id) => {
+          const d = m.measures!.find((d) => d.id === id)!;
+          return d.label + " · " + formula(m, d);
+        })
+        .join(" / "),
+    });
+  } else if (metric)
     steps.push({ operation: "aggregate", description: metric.label + " · " + formula(m, metric) });
   if (intent.evidence)
     steps.push({
@@ -82,8 +118,8 @@ export function compileReadPlan(m: Model, rows: Row[], intent: Intent, engine: E
       description: "回查已批准的肯定事实，核实来源权限、原句和修订",
     });
   if (intent.month) parameters.push({ label: "统计月份", value: intent.month });
-  for (const f of intent.filters)
-    parameters.push({ label: field(f.field) + " 等于", value: f.value });
+  for (const [i,f] of intent.filters.entries())
+    parameters.push({ label: (intent.analysis?.pinGroup&&i===intent.filters.length-1?"另限定分组 · ":"")+field(f.field) + " 等于", value: f.value });
   if (intent.group) parameters.push({ label: "分组", value: field(intent.group) });
   if (intent.offset) parameters.push({ label: "跳过记录数", value: String(intent.offset) });
   if (intent.candidate) parameters.push({ label: "指定事实", value: intent.candidate });
@@ -112,13 +148,15 @@ export function compileReadPlan(m: Model, rows: Row[], intent: Intent, engine: E
       ? {
           graph: {
             ...graphLimits,
-            depth: path ? 2 : 1,
-            hops: path
-              ? [
-                  { relation: path.first, reverse: path.reverseFirst },
-                  { relation: path.second, reverse: path.reverseSecond },
-                ]
-              : [],
+            depth: intent.hops?.length ?? (path ? 2 : 1),
+            hops:
+              intent.hops ??
+              (path
+                ? [
+                    { relation: path.first, reverse: path.reverseFirst },
+                    { relation: path.second, reverse: path.reverseSecond },
+                  ]
+                : []),
           },
         }
       : {}),

@@ -1,5 +1,7 @@
 # 技术设计与接口草案
 
+[M14～M16 设计与范围](M1416_RUNBOOK.md)沿用签名只读计划。analysis 绑定月份、指标、筛选组合及排名，hops 绑定逐跳方向。pg-controls 和 pg-grant 缩小配置白名单，wk-sync-schedule 由 Worker 到期触发。授权变动后重验数据摘要。
+
 ## M11～M13 设计增补
 
 M13 统一入口使用受权限约束的 step 参数恢复当前页。任务状态通过 ai-jobs 重新获取，租约过期时由 ai-step 重新竞争，模型结果仍需原用户按修订号复核。工作区记录详情通过 instance-page 和当前发布版读取，逐条比较记录版本。外部来源独有的记录仅展示来源。详见[流程验收](M13_ACCEPTANCE.md)。

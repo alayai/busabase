@@ -41,7 +41,8 @@ export async function dispatchExtraction(space: string, model?: string) {
     .where(
       and(
         eq(jobs.space, space),
-        inArray(jobs.kind, ["extract", "model","wk-sync"]),
+        inArray(jobs.kind, ["extract", "model","wk-sync","wk-clock"]),
+        sql`(${jobs.kind}<>'wk-clock' or ${jobs.until}<=now())`,
         eligible,
         model ? eq(jobs.modelId, model) : undefined,
         team ? undefined : eq(jobs.actor, CURRENT_USER_ID),
@@ -51,12 +52,12 @@ export async function dispatchExtraction(space: string, model?: string) {
     .limit(1);
   if (!job) return "idle";
   const { actor, modelId, id } = job;
-  const action = job.kind === "model" ? "ai-step" : job.kind==="wk-sync"?"wk-sync-step":"job-step";
+  const action = job.kind==="wk-clock"?"wk-sync-tick":job.kind === "model" ? "ai-step" : job.kind==="wk-sync"?"wk-sync-step":"job-step";
   const execute = async () => {
     await assertNodePermission(modelId, "write");
     if (job.kind !== "extract") {
       const { handle } = await import("./service");
-      return handle({ action, id: modelId, job: id,...(job.kind==="wk-sync"?{source:job.source}:{}) });
+      return handle({ action, id: modelId, job: id,...(job.kind.startsWith("wk-")?{source:job.source}:{}) });
     }
     return runJob(db, { space, actor, modelId }, id, "job-step");
   };

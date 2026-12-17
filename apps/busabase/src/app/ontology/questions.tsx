@@ -1,7 +1,14 @@
 "use client";
-import { type Filter, type Metric, type Model, propsOf, uid } from "busabase-core/ontology/model";
+import {
+  type Filter,
+  type Metric,
+  type Row,
+  type Model,
+  propsOf,
+  uid,
+} from "busabase-core/ontology/model";
 import { type Answer, formula, type Intent, reference } from "busabase-core/ontology/query";
-import type {ReadPlan,readReceipt} from "busabase-core/ontology/read-plan";
+import type { ReadPlan, readReceipt } from "busabase-core/ontology/read-plan";
 import {
   ArrowRight,
   BookOpen,
@@ -16,15 +23,50 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { type Info, request } from "./client";
-import {InstancePicker,lookup} from "./instance-picker";
+import { InstancePicker, lookup } from "./instance-picker";
 import "./questions.css";
+import { AnalysisControls, AnalysisView } from "./analysis-view";
 
-type Props = { info: Info; draft: Model; locked: boolean; change: (m: Model) => void };
-type Plan = { trace: string; signature: string; expires: string; version: number; plan: Intent; engine:"postgres"|"model";planHash:string;compiled:ReadPlan;compiledHash:string;parser:string;modelCalls:number;matched?:string };
-type Reply = Answer & Partial<Plan> & { elapsed?: number; readAt?: string; watermark?: string;receipt?:ReturnType<typeof readReceipt>;cost?:{sources:number;externalRows:number;duplicates:number;modelCalls:number;planningMs:number;executionMs:number} };
+type Props = {
+  initialRoot?: string;
+  graph?: (r: Row) => void;
+  info: Info;
+  draft: Model;
+  locked: boolean;
+  change: (m: Model) => void;
+};
+type Plan = {
+  trace: string;
+  signature: string;
+  expires: string;
+  version: number;
+  plan: Intent;
+  engine: "postgres" | "model";
+  planHash: string;
+  compiled: ReadPlan;
+  compiledHash: string;
+  parser: string;
+  modelCalls: number;
+  matched?: string;
+};
+type Reply = Answer &
+  Partial<Plan> & {
+    elapsed?: number;
+    readAt?: string;
+    watermark?: string;
+    receipt?: ReturnType<typeof readReceipt>;
+    cost?: {
+      sources: number;
+      externalRows: number;
+      duplicates: number;
+      modelCalls: number;
+      planningMs: number;
+      executionMs: number;
+    };
+  };
 type Catalog = {
-  external?:{id:string;name:string;objects:string[]}[];
-  parserModel?:string|null;
+  external?: { id: string; name: string; objects: string[] }[];
+  parserModel?: string | null;
   metrics: { id: string; label: string; formula: string; certified: boolean; test?: string }[];
 };
 const status = {
@@ -406,54 +448,124 @@ function RuleEditor({ draft: m, change, locked, info }: Props) {
     </fieldset>
   );
 }
-function FusionInfo({data}:{data:NonNullable<Answer["fusion"]>}){
- const names=(ids:string[])=>ids.map(id=>id==="workspace"?"工作区":data.sources.find(s=>s.id===id)?.name).join("、");
- return <div style={{overflowWrap:"anywhere"}}>
-   <strong>{data.workspace?"工作区与外部 PostgreSQL":"外部 PostgreSQL"} · 只读</strong>
-   {data.sources.map(s=><p key={s.id}>{s.name} · {s.objects.join("、")} · {s.records} 条</p>)}
-   <p>按对象业务键去重后共 {data.unique} 条，重复 {data.duplicates} 条</p>
-   {data.conflicts.map((x,i)=><p key={i} role="alert">{x.object} · {x.fields.join("、")} 存在冲突 · {names(x.sources)}</p>)}
- </div>
+function FusionInfo({ data }: { data: NonNullable<Answer["fusion"]> }) {
+  const names = (ids: string[]) =>
+    ids
+      .map((id) => (id === "workspace" ? "工作区" : data.sources.find((s) => s.id === id)?.name))
+      .join("、");
+  return (
+    <div style={{ overflowWrap: "anywhere" }}>
+      <strong>{data.workspace ? "工作区与外部 PostgreSQL" : "外部 PostgreSQL"} · 只读</strong>
+      {data.sources.map((s) => (
+        <p key={s.id}>
+          {s.name} · {s.objects.join("、")} · {s.records} 条
+        </p>
+      ))}
+      <p>
+        按对象业务键去重后共 {data.unique} 条，重复 {data.duplicates} 条
+      </p>
+      {data.reconciliation && (
+        <details>
+          <summary>按业务键对账</summary>
+          <small>缺少表示与所选来源的并集比较，站点范围不同也会造成差异。</small>
+          {data.reconciliation.map((r) => (
+            <p key={r.source + r.object}>
+              {r.object} · {names([r.source])} · 已有 {r.present}，缺少 {r.missing}，独有{" "}
+              {r.onlyHere}，共有 {r.shared}
+            </p>
+          ))}
+        </details>
+      )}
+      {data.conflicts.map((x, i) => (
+        <p key={i} role="alert">
+          {x.object} · {x.fields.join("、")} 存在冲突 · {names(x.sources)}
+        </p>
+      ))}
+    </div>
+  );
 }
-function RecordDetails({info,record}:{info:Info;record:{id:string;head:string;label:string}}){
- const [details,setDetails]=useState<{label:string;value:string}[]>();
- const [failure,warn]=useState(false);
- const [expanded,expand]=useState(false);
- useEffect(()=>{
-   setDetails(undefined);warn(false);
-   if(!expanded)return;
-   const ac=new AbortController();
-   const model=info.history.find(v=>v.version===info.model.active)?.body;
-   lookup(info,[record.id],ac.signal).then(([row])=>{
-     if(ac.signal.aborted)return;
-     const owner=model?.concepts.find(c=>c.id===row?.concept);
-     if(!row||row.head!==record.head||!owner||!model){warn(true);return}
-     setDetails(propsOf(model,owner).map(p=>({label:p.label,value:String(row.values[p.id]??"未填写")})));
-   }).catch(()=>{if(!ac.signal.aborted)warn(true)});
-   return ()=>ac.abort();
- },[expanded,info,record.id,record.head]);
- return <details onToggle={e=>expand(e.currentTarget.open)}>
-   <summary>核对记录 · {record.label}</summary>
-   {failure?<p role="alert">记录、版本或访问权限已变化，请重新查询。</p>:
-     details?details.map(p=><p key={p.label} style={{overflowWrap:"anywhere"}}>{p.label} · {p.value}</p>):<p>正在核对当前记录…</p>}
- </details>;
+function RecordDetails({
+  info,
+  record,
+  graph,
+}: {
+  graph?: Props["graph"];
+  info: Info;
+  record: { id: string; head: string; label: string };
+}) {
+  const [verified, verify] = useState<Row>();
+  const [details, setDetails] = useState<{ label: string; value: string }[]>();
+  const [failure, warn] = useState(false);
+  const [expanded, expand] = useState(false);
+  useEffect(() => {
+    verify(undefined);
+    setDetails(undefined);
+    warn(false);
+    if (!expanded) return;
+    const ac = new AbortController();
+    const model = info.history.find((v) => v.version === info.model.active)?.body;
+    lookup(info, [record.id], ac.signal)
+      .then(([row]) => {
+        if (ac.signal.aborted) return;
+        const owner = model?.concepts.find((c) => c.id === row?.concept);
+        if (!row || row.head !== record.head || !owner || !model) {
+          warn(true);
+          return;
+        }
+        verify(row);
+        setDetails(
+          propsOf(model, owner).map((p) => ({
+            label: p.label,
+            value: String(row.values[p.id] ?? "未填写"),
+          })),
+        );
+      })
+      .catch(() => {
+        if (!ac.signal.aborted) warn(true);
+      });
+    return () => ac.abort();
+  }, [expanded, info, record.id, record.head]);
+  return (
+    <details onToggle={(e) => expand(e.currentTarget.open)}>
+      <summary>核对记录 · {record.label}</summary>
+      {verified && graph && (
+        <button type="button" onClick={() => graph(verified)}>
+          在图谱中查看
+        </button>
+      )}
+      {failure ? (
+        <p role="alert">记录、版本或访问权限已变化，请重新查询。</p>
+      ) : details ? (
+        details.map((p) => (
+          <p key={p.label} style={{ overflowWrap: "anywhere" }}>
+            {p.label} · {p.value}
+          </p>
+        ))
+      ) : (
+        <p>正在核对当前记录…</p>
+      )}
+    </details>
+  );
 }
 export function Questions(props: Props) {
   const { info } = props,
     { id, active } = info.model,
     m = info.history.find((x) => x.version === active)?.body;
   const [edit, toggle] = useState(!m),
-    [external,selectExternal]=useState<string[]>([]),
-    [workspace,setWorkspace]=useState(true),
-    [follow,setFollow]=useState(""),
-    [assist,setAssist]=useState(false),
+    [advanced, configure] = useState<Partial<Intent>>({}),
+    [history, remember] = useState<{ trace: string; signature: string; title: string }[]>([]),
+    [parent, focus] = useState(""),
+    [external, selectExternal] = useState<string[]>([]),
+    [workspace, setWorkspace] = useState(true),
+    [follow, setFollow] = useState(""),
+    [assist, setAssist] = useState(false),
     [question, type] = useState(""),
     [metric, choose] = useState(""),
-    [root, locate] = useState(""),
+    [root, locate] = useState(props.initialRoot ?? ""),
     [month, date] = useState(""),
     [group, by] = useState(""),
     [path, via] = useState(""),
-    [evidence, include] = useState(false);
+    [evidence, include] = useState(!!props.initialRoot);
   const [field, filter] = useState(""),
     [value, match] = useState(""),
     [plan, stage] = useState<Plan>(),
@@ -467,7 +579,9 @@ export function Questions(props: Props) {
   const controller = useRef<AbortController | null>(null);
   useEffect(() => {
     setAssist(false);
-    selectExternal([]);setWorkspace(true);list(undefined);
+    selectExternal([]);
+    setWorkspace(true);
+    list(undefined);
     if (active)
       request<Catalog>("query-catalog", { id })
         .then(list)
@@ -483,6 +597,7 @@ export function Questions(props: Props) {
   );
   const clear = () => {
     setFollow("");
+    focus("");
     stage(undefined);
     show(undefined);
     warn("");
@@ -506,9 +621,10 @@ export function Questions(props: Props) {
   const planQuery = async (selected = root, offset = 0) => {
     clear();
     const r = await send("query-plan", {
-      question,
-      federation:external.length?{workspace,sources:external}:undefined,
-      assist:assist&&catalog?.parserModel?true:undefined,
+      question: advanced.analysis || advanced.hops ? "" : question,
+      federation: external.length ? { workspace, sources: external } : undefined,
+      assist:
+        !advanced.analysis && !advanced.hops && assist && catalog?.parserModel ? true : undefined,
       intent: {
         metric: metric || undefined,
         root: selected || undefined,
@@ -518,6 +634,7 @@ export function Questions(props: Props) {
         evidence,
         filters: field && value ? [{ field, value }] : [],
         offset,
+        ...advanced,
       },
     });
     if (r?.signature) stage(r as Plan);
@@ -525,10 +642,34 @@ export function Questions(props: Props) {
   };
   const run = async () => {
     if (!plan) return;
-    const result=await send("query-execute", { trace: plan.trace, signature: plan.signature });
-    if(result&&(result.trace!==plan.trace||result.version!==plan.version||result.compiledHash!==plan.compiledHash||result.engine!==plan.engine||result.planHash!==plan.planHash)){
+    const result = await send("query-execute", { trace: plan.trace, signature: plan.signature });
+    if (
+      result &&
+      (result.trace !== plan.trace ||
+        result.version !== plan.version ||
+        result.compiledHash !== plan.compiledHash ||
+        result.engine !== plan.engine ||
+        result.planHash !== plan.planHash)
+    ) {
       warn("执行回执与计划不一致，请重新规划");
-    }else show(result);
+    } else {
+      show(result);
+      if (result?.trace && result.signature && ["answered", "partial"].includes(result.status)) {
+        const item = {
+          trace: result.trace,
+          signature: result.signature,
+          title:
+            plan.compiled.steps
+              .map((s) => s.description)
+              .join(" · ")
+              .slice(0, 80) +
+            " " +
+            plan.compiled.parameters.map((p) => p.value).join(" "),
+        };
+        remember((list) => [item, ...list].slice(0, 20));
+        focus("");
+      }
+    }
     stage(undefined);
   };
   const cert = async () => {
@@ -545,6 +686,40 @@ export function Questions(props: Props) {
       warn((e as Error).message);
     }
   };
+  async function verifyCitation(candidate: string) {
+    const fresh = await send("query-ask", { intent: { candidate, evidence: true } });
+    const expected = answer?.citations?.find((c) => c.candidate === candidate);
+    const found = fresh?.citations?.find((c) => c.candidate === candidate);
+    if (
+      !expected ||
+      !found ||
+      fresh?.version !== answer?.version ||
+      found.hash !== expected.hash ||
+      found.source !== expected.source ||
+      found.revision !== expected.revision ||
+      found.start !== expected.start ||
+      found.end !== expected.end ||
+      found.assertion !== expected.assertion ||
+      found.conflict !== expected.conflict ||
+      found.subject !== expected.subject ||
+      found.predicate !== expected.predicate ||
+      found.object !== expected.object
+    ) {
+      warn("证据已失效，请重新查询");
+      return;
+    }
+    return found;
+  }
+  async function citationToGraph(candidate: string, rowId: string) {
+    const found = await verifyCitation(candidate);
+    if (!found || !props.graph) return;
+    const [fresh] = await lookup(info, [rowId]);
+    if (!fresh || ![found.subject, found.object].includes(fresh.id)) {
+      warn("证据关系已变化或记录已无权访问，请重新查询");
+      return;
+    }
+    props.graph(fresh);
+  }
   const metricDef = m?.measures?.find((d) => d.id === answer?.plan?.metric);
   return (
     <section className="on-content oq">
@@ -583,25 +758,63 @@ export function Questions(props: Props) {
                     rows={2}
                     maxLength={500}
                     value={question}
-                    onChange={(e) => {type(e.target.value);setAssist(false)}}
+                    onChange={(e) => {
+                      type(e.target.value);
+                      setAssist(false);
+                    }}
                   />
                 </label>
-                {catalog?.parserModel&&<label className="on-check">
-                  <input type="checkbox" checked={assist} disabled={!question.trim()} onChange={e=>setAssist(e.target.checked)}/>
-                  使用本机 AI 理解本次问题（{catalog.parserModel}），仅发送问题和已发布的候选术语
-                </label>}
-                {!!catalog?.external?.length&&<details>
-                  <summary>查询数据来源 · {external.length?external.length+" 个外部来源":"工作区"}</summary>
-                  {catalog.external.map(s=><label key={s.id} className="on-check">
-                    <input type="checkbox" checked={external.includes(s.id)} disabled={!external.includes(s.id)&&external.length>=3}
-                      onChange={e=>selectExternal(e.target.checked?[...external,s.id]:external.filter(x=>x!==s.id))}/>
-                    {s.name} · {s.objects.join("、")}
-                  </label>)}
-                  {!!external.length&&<label className="on-check">
-                    <input type="checkbox" checked={workspace} onChange={e=>setWorkspace(e.target.checked)}/>合并工作区记录
-                  </label>}
-                  <small>按已发布的业务键合并，冲突时停止汇总。外部记录只在查询期间读取。</small>
-                </details>}
+                {catalog?.parserModel && (
+                  <label className="on-check">
+                    <input
+                      type="checkbox"
+                      checked={assist}
+                      disabled={!question.trim()}
+                      onChange={(e) => setAssist(e.target.checked)}
+                    />
+                    使用本机 AI 理解本次问题（{catalog.parserModel}），仅发送问题和已发布的候选术语
+                  </label>
+                )}
+                {!!catalog?.external?.length && (
+                  <details>
+                    <summary>
+                      查询数据来源 · {external.length ? external.length + " 个外部来源" : "工作区"}
+                    </summary>
+                    {catalog.external.map((s) => (
+                      <label key={s.id} className="on-check">
+                        <input
+                          type="checkbox"
+                          checked={external.includes(s.id)}
+                          disabled={!external.includes(s.id) && external.length >= 3}
+                          onChange={(e) =>
+                            selectExternal(
+                              e.target.checked
+                                ? [...external, s.id]
+                                : external.filter((x) => x !== s.id),
+                            )
+                          }
+                        />
+                        {s.name} · {s.objects.join("、")}
+                      </label>
+                    ))}
+                    {!!external.length && (
+                      <label className="on-check">
+                        <input
+                          type="checkbox"
+                          checked={workspace}
+                          onChange={(e) => setWorkspace(e.target.checked)}
+                        />
+                        合并工作区记录
+                      </label>
+                    )}
+                    <small>按已发布的业务键合并，冲突时停止汇总。外部记录只在查询期间读取。</small>
+                  </details>
+                )}
+                <AnalysisControls
+                  model={m}
+                  root={info.live.rows.find((r) => r.id === root)?.concept}
+                  update={configure}
+                />
                 <div className="oq-form">
                   <label>
                     指标
@@ -618,19 +831,31 @@ export function Questions(props: Props) {
                     统计月份
                     <input type="month" value={month} onChange={(e) => date(e.target.value)} />
                   </label>
-                {info.live.counts?<InstancePicker info={info} label="起点实例" ids={root?[root]:[]} onChange={ids=>{locate(ids[0]??"");clear()}}/>:<label>
-                  起点实例
-                    <select value={root} onChange={(e) => locate(e.target.value)}>
-                      <option value="">不限</option>
-                      {info.live.rows.map((r) => (
-                        <option key={r.id} value={r.id}>
-                          {reference(m, r).label}
-                        </option>
-                      ))}
-                    </select>
-                </label>}
-                <label>
-                  已发布路径
+                  {info.live.counts ? (
+                    <InstancePicker
+                      info={info}
+                      label="起点实例"
+                      ids={root ? [root] : []}
+                      onChange={(ids) => {
+                        locate(ids[0] ?? "");
+                        clear();
+                      }}
+                    />
+                  ) : (
+                    <label>
+                      起点实例
+                      <select value={root} onChange={(e) => locate(e.target.value)}>
+                        <option value="">不限</option>
+                        {info.live.rows.map((r) => (
+                          <option key={r.id} value={r.id}>
+                            {reference(m, r).label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                  <label>
+                    已发布路径
                     <select value={path} onChange={(e) => via(e.target.value)}>
                       <option value="">自动</option>
                       {m.paths?.map((p) => (
@@ -674,7 +899,15 @@ export function Questions(props: Props) {
                   <button
                     type="button"
                     className="primary"
-                    disabled={!!field && !value}
+                    disabled={
+                      advanced.analysis
+                        ? !advanced.analysis.from ||
+                          !advanced.analysis.to ||
+                          advanced.filters?.some((f) => !f.value)
+                        : advanced.hops
+                          ? !root || !advanced.hops.length
+                          : !!field && !value
+                    }
                     onClick={() => planQuery()}
                   >
                     <Search size={15} />
@@ -685,19 +918,43 @@ export function Questions(props: Props) {
               {plan && (
                 <div className="oq-block">
                   <h3>只读计划 · v{plan.version}</h3>
-                  {plan.compiled.federation&&<FusionInfo data={plan.compiled.federation}/>}
-                  <p>问题解析 · {plan.modelCalls?"Ollama "+plan.parser+" · "+plan.matched:plan.parser==="follow-up"?"沿用上次查询并核实变更":"本地规则"}</p>
-                  <p>Text to QL · {plan.engine==="postgres"?"PostgreSQL 指标聚合":"本体查询引擎"}{plan.plan.evidence?" · 核验已批准文档证据":""}</p>
+                  {plan.compiled.federation && <FusionInfo data={plan.compiled.federation} />}
+                  <p>
+                    问题解析 ·{" "}
+                    {plan.modelCalls
+                      ? "Ollama " + plan.parser + " · " + plan.matched
+                      : plan.parser === "follow-up"
+                        ? "沿用上次查询并核实变更"
+                        : "本地规则"}
+                  </p>
+                  <p>
+                    Text to QL ·{" "}
+                    {plan.engine === "postgres" ? "PostgreSQL 指标聚合" : "本体查询引擎"}
+                    {plan.plan.evidence ? " · 核验已批准文档证据" : ""}
+                  </p>
                   <ol aria-label="只读执行步骤">
-                    {plan.compiled.steps.map(s=><li key={s.operation}>{s.description}</li>)}
+                    {plan.compiled.steps.map((s) => (
+                      <li key={s.operation}>{s.description}</li>
+                    ))}
                   </ol>
-                  {plan.compiled.graph&&<small>关系范围 · 最多 {plan.compiled.graph.depth} 跳 · 最多 {plan.compiled.graph.edges} 条边 · 最多 {plan.compiled.graph.visits} 次访问</small>}
-                  {plan.compiled.parameters.map((p,i)=><p key={p.label+i}>{p.label} · {p.value}</p>)}
+                  {plan.compiled.graph && (
+                    <small>
+                      关系范围 · 最多 {plan.compiled.graph.depth} 跳 · 最多{" "}
+                      {plan.compiled.graph.edges} 条边 · 最多 {plan.compiled.graph.visits} 次访问
+                    </small>
+                  )}
+                  {plan.compiled.parameters.map((p, i) => (
+                    <p key={p.label + i}>
+                      {p.label} · {p.value}
+                    </p>
+                  ))}
                   <details>
                     <summary>查看结构化查询计划</summary>
-                    <pre className="oq-intent">{JSON.stringify({intent:plan.plan,...plan.compiled},null,2)}</pre>
-                    <small style={{overflowWrap:"anywhere"}}>计划摘要 {plan.planHash}</small>
-                    <p style={{overflowWrap:"anywhere"}}>编译摘要 {plan.compiledHash}</p>
+                    <pre className="oq-intent">
+                      {JSON.stringify({ intent: plan.plan, ...plan.compiled }, null, 2)}
+                    </pre>
+                    <small style={{ overflowWrap: "anywhere" }}>计划摘要 {plan.planHash}</small>
+                    <p style={{ overflowWrap: "anywhere" }}>编译摘要 {plan.compiledHash}</p>
                   </details>
                   <small>
                     有效至 {new Date(plan.expires).toLocaleTimeString()} · {plan.trace}
@@ -729,21 +986,100 @@ export function Questions(props: Props) {
                 <div className="oq-block" aria-live="polite">
                   <span className="on-badge">{status[answer.status]}</span>{" "}
                   <strong>{answer.message}</strong>
-                  {answer.fusion&&<FusionInfo data={answer.fusion}/>}
-                  {!!answer.modelCalls&&<p>问题解析 · Ollama {answer.parser} · {answer.modelCalls} 次</p>}
+                  {answer.analysis && (
+                    <AnalysisView
+                      analysis={answer.analysis}
+                      version={answer.version}
+                      onDrill={async (metric, month, key) => {
+                        if (!answer.plan?.analysis) return;
+                        const filters = answer.plan.filters;
+                        const pinned = !!key && !!answer.plan.group;
+                        const baseFilters = answer.plan.analysis.pinGroup
+                          ? filters.slice(0, -1)
+                          : filters;
+                        const limit = pinned
+                          ? key
+                          : answer.plan.analysis.pinGroup
+                            ? filters.at(-1)?.value
+                            : undefined;
+                        const intent: Intent = {
+                          ...answer.plan,
+                          metric,
+                          month,
+                          analysis: undefined,
+                          offset: 0,
+                          filters:
+                            limit && answer.plan.group
+                              ? [...baseFilters, { field: answer.plan.group, value: limit }]
+                              : baseFilters,
+                        };
+                        if (limit || answer.plan.analysis.logic === "any") {
+                          intent.month = undefined;
+                          intent.analysis = {
+                            ...answer.plan.analysis,
+                            from: month,
+                            to: month,
+                            metrics: [metric],
+                            pinGroup: !!limit,
+                          };
+                        }
+                        const r = await send("query-plan", {
+                          intent,
+                          federation: answer.fusion
+                            ? {
+                                workspace: answer.fusion.workspace,
+                                sources: answer.fusion.sources.map((s) => s.id),
+                              }
+                            : undefined,
+                        });
+                        if (r?.signature) {
+                          clear();
+                          stage(r as Plan);
+                        } else if (r) warn(r.message);
+                      }}
+                    />
+                  )}
+                  {answer.fusion && <FusionInfo data={answer.fusion} />}
+                  {!!answer.modelCalls && (
+                    <p>
+                      问题解析 · Ollama {answer.parser} · {answer.modelCalls} 次
+                    </p>
+                  )}
                   {answer.plan?.evidence && answer.citations && (
                     <div className="oq-evidence-count">
                       已核验的文档引用 {answer.citations.length} 条
-                      {answer.count===0&&answer.citations.length>0&&" · 对应事实来自文档，业务表中暂无直接关联"}
+                      {answer.count === 0 &&
+                        answer.citations.length > 0 &&
+                        " · 对应事实来自文档，业务表中暂无直接关联"}
                     </div>
                   )}
-                  {answer.engine&&<p>执行引擎 · {answer.engine==="postgres"?"PostgreSQL 指标聚合":"本体查询引擎"}</p>}
-                  {answer.receipt&&<details style={{overflowWrap:"anywhere"}}>
-                    <summary>执行回执 · v{answer.version} · {answer.elapsed} 毫秒</summary>
-                    {answer.cost&&<p>规划 {answer.cost.planningMs} 毫秒 · 模型调用 {answer.cost.modelCalls} 次 · 外部来源 {answer.cost.sources} 个 · 快照 {answer.cost.externalRows} 条 · 合并重复 {answer.cost.duplicates} 条</p>}
-                    <p>返回 {answer.receipt.returned} 条记录 · {answer.receipt.paths} 条关系路径 · {answer.receipt.citations} 条引用 · {answer.receipt.groups} 个分组{answer.receipt.truncated?" · 结果已截断":""}</p>
-                    <p>查询编号 {answer.trace}</p><p>编译摘要 {answer.compiledHash}</p>
-                  </details>}
+                  {answer.engine && (
+                    <p>
+                      执行引擎 ·{" "}
+                      {answer.engine === "postgres" ? "PostgreSQL 指标聚合" : "本体查询引擎"}
+                    </p>
+                  )}
+                  {answer.receipt && (
+                    <details style={{ overflowWrap: "anywhere" }}>
+                      <summary>
+                        执行回执 · v{answer.version} · {answer.elapsed} 毫秒
+                      </summary>
+                      {answer.cost && (
+                        <p>
+                          规划 {answer.cost.planningMs} 毫秒 · 模型调用 {answer.cost.modelCalls} 次
+                          · 外部来源 {answer.cost.sources} 个 · 快照 {answer.cost.externalRows} 条 ·
+                          合并重复 {answer.cost.duplicates} 条
+                        </p>
+                      )}
+                      <p>
+                        返回 {answer.receipt.returned} 条记录 · {answer.receipt.paths} 条关系路径 ·{" "}
+                        {answer.receipt.citations} 条引用 · {answer.receipt.groups} 个分组
+                        {answer.receipt.truncated ? " · 结果已截断" : ""}
+                      </p>
+                      <p>查询编号 {answer.trace}</p>
+                      <p>编译摘要 {answer.compiledHash}</p>
+                    </details>
+                  )}
                   {typeof answer.value === "number" && (
                     <div className="oq-value">
                       {metricDef?.fn === "ratio"
@@ -786,9 +1122,27 @@ export function Questions(props: Props) {
                       {answer.records.map((r) => (
                         <div key={r.id}>
                           {r.label}　<small>{r.head}</small>
-                          {answer.origins?.[r.id]&&<small> · {answer.origins[r.id].map(id=>id==="workspace"?"工作区":answer.fusion?.sources.find(s=>s.id===id)?.name).join("、")}</small>}
-                          {(!answer.fusion||answer.origins?.[r.id]?.includes("workspace"))&&
-                            <RecordDetails key={answer.trace+r.id} info={info} record={r}/>}
+                          {answer.origins?.[r.id] && (
+                            <small>
+                              {" "}
+                              ·{" "}
+                              {answer.origins[r.id]
+                                .map((id) =>
+                                  id === "workspace"
+                                    ? "工作区"
+                                    : answer.fusion?.sources.find((s) => s.id === id)?.name,
+                                )
+                                .join("、")}
+                            </small>
+                          )}
+                          {(!answer.fusion || answer.origins?.[r.id]?.includes("workspace")) && (
+                            <RecordDetails
+                              graph={props.graph}
+                              key={answer.trace + r.id}
+                              info={info}
+                              record={r}
+                            />
+                          )}
                         </div>
                       ))}
                     </details>
@@ -796,11 +1150,21 @@ export function Questions(props: Props) {
                   {(answer.count ?? 0) > (answer.plan?.offset ?? 0) + 100 && (
                     <button
                       type="button"
-                      onClick={async()=>{
-                        if(!answer.plan)return;
-                        const r=await send("query-plan",{intent:{...answer.plan,offset:answer.plan.offset+100},federation:answer.fusion?{workspace:answer.fusion.workspace,sources:answer.fusion.sources.map(s=>s.id)}:undefined});
-                        if(r?.signature){clear();stage(r as Plan)}
-                        else if(r)warn(r.message);
+                      onClick={async () => {
+                        if (!answer.plan) return;
+                        const r = await send("query-plan", {
+                          intent: { ...answer.plan, offset: answer.plan.offset + 100 },
+                          federation: answer.fusion
+                            ? {
+                                workspace: answer.fusion.workspace,
+                                sources: answer.fusion.sources.map((s) => s.id),
+                              }
+                            : undefined,
+                        });
+                        if (r?.signature) {
+                          clear();
+                          stage(r as Plan);
+                        } else if (r) warn(r.message);
                       }}
                     >
                       下一页
@@ -810,10 +1174,19 @@ export function Questions(props: Props) {
                     <details open>
                       <summary>关系依据</summary>
                       {answer.paths.map((p) => (
-                        <p key={p.map((x) => x.relation + x.from.id + x.to.id).join("/")}>
+                        <div key={p.map((x) => x.relation + x.from.id + x.to.id).join("/")}>
                           {p[0].from.label}
                           {p.map((x) => " → " + x.via + " → " + x.to.label)}
-                        </p>
+                          {!answer.fusion &&
+                            p.map((edge, i) => (
+                              <RecordDetails
+                                graph={props.graph}
+                                key={edge.to.id + i}
+                                info={info}
+                                record={edge.to}
+                              />
+                            ))}
+                        </div>
                       ))}
                     </details>
                   ) : null}
@@ -826,17 +1199,13 @@ export function Questions(props: Props) {
                         disabled={busy}
                         onClick={async () => {
                           read("");
-                          const fresh = await send("query-ask", {
-                            intent: { candidate: x.candidate, evidence: true },
-                          });
-                          const found = fresh?.citations?.find((c) => c.candidate === x.candidate);
-                          if (!found||fresh?.version!==answer.version||found.hash!==x.hash||found.source!==x.source||found.revision!==x.revision||found.start!==x.start||found.end!==x.end||found.assertion!==x.assertion||found.conflict!==x.conflict) {
-                            show(undefined);
-                            warn("证据已失效，请重新查询");
-                            return;
-                          }
+                          const found = await verifyCitation(x.candidate);
+                          if (!found) return;
                           read(
-                            "修订 "+found.revision+" · "+found.document +
+                            "修订 " +
+                              found.revision +
+                              " · " +
+                              found.document +
                               " / " +
                               found.chunk +
                               " [" +
@@ -851,38 +1220,101 @@ export function Questions(props: Props) {
                         <BookOpen size={15} />
                         {x.claim} {x.conflict ? "· 存在相反证据" : "· 回查原文"}
                       </button>
+                      {props.graph && (
+                        <div className="on-line">
+                          <button
+                            type="button"
+                            className="outline"
+                            disabled={busy}
+                            onClick={() => void citationToGraph(x.candidate, x.subject)}
+                          >
+                            查看证据主体
+                          </button>
+                          <button
+                            type="button"
+                            className="outline"
+                            disabled={busy}
+                            onClick={() => void citationToGraph(x.candidate, x.object)}
+                          >
+                            查看证据对象
+                          </button>
+                        </div>
+                      )}
                     </div>
                   ))}
                   {quote && <blockquote>{quote}</blockquote>}
-                  {answer.trace&&answer.signature&&["answered","partial"].includes(answer.status)&&!answer.plan?.term&&(
-                    <div className="oq-bar">
-                      <label>基于此结果追问
-                        <input value={follow} maxLength={500} disabled={busy} placeholder="例如按行号分组、12月呢、补充证据" onChange={e=>setFollow(e.target.value)}/>
-                      </label>
-                      <button type="button" disabled={busy||!follow.trim()} onClick={async()=>{
-                        const r=await send("query-plan",{question:follow,previous:{trace:answer.trace,signature:answer.signature}});
-                        if(r?.signature){clear();stage(r as Plan);setAssist(false)}
-                        else if(r)warn(r.message);
-                      }}>生成追问计划</button>
-                    </div>
-                  )}
-                  {!answer.fusion&&typeof answer.value === "number" && answer.status === "answered" && (
-                    <div className="oq-bar">
-                      <label>
-                        样例预期值{metricDef?.fn === "ratio" ? "（0 至 1）" : ""}
-                        <input
-                          type="number"
-                          value={expected}
-                          onChange={(e) => expect(e.target.value)}
-                        />
-                      </label>
-                      <button type="button" className="outline" disabled={!expected} onClick={cert}>
-                        <Check size={15} />
-                        认证样例
-                      </button>
-                      {test}
-                    </div>
-                  )}
+                  {answer.trace &&
+                    answer.signature &&
+                    ["answered", "partial"].includes(answer.status) &&
+                    !answer.plan?.term && (
+                      <div className="oq-bar">
+                        <label>
+                          基于此结果追问
+                          <input
+                            value={follow}
+                            maxLength={500}
+                            disabled={busy}
+                            placeholder="例如按行号分组、12月呢、补充证据"
+                            onChange={(e) => setFollow(e.target.value)}
+                          />
+                        </label>
+                        {history.length > 1 && (
+                          <label>
+                            追问起点
+                            <select value={parent} onChange={(e) => focus(e.target.value)}>
+                              <option value="">当前结果</option>
+                              {history.slice(1).map((h, i) => (
+                                <option key={h.trace} value={h.trace}>
+                                  前 {i + 1} 轮 · {h.title}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                        )}
+                        <button
+                          type="button"
+                          disabled={busy || !follow.trim()}
+                          onClick={async () => {
+                            const previous = history.find((h) => h.trace === parent) ?? answer;
+                            const r = await send("query-plan", {
+                              question: follow,
+                              previous: { trace: previous.trace, signature: previous.signature },
+                            });
+                            if (r?.signature) {
+                              clear();
+                              stage(r as Plan);
+                              setAssist(false);
+                            } else if (r) warn(r.message);
+                          }}
+                        >
+                          生成追问计划
+                        </button>
+                      </div>
+                    )}
+                  {!answer.fusion &&
+                    typeof answer.value === "number" &&
+                    answer.status === "answered" && (
+                      <div className="oq-bar">
+                        <label>
+                          样例预期值{metricDef?.fn === "ratio" ? "（0 至 1）" : ""}
+                          <input
+                            type="number"
+                            value={expected}
+                            onChange={(e) => expect(e.target.value)}
+                          />
+                        </label>
+                        <button
+                          type="button"
+                          className="outline"
+                          disabled={!expected}
+                          onClick={cert}
+                        >
+                          <Check size={15} />
+                          认证样例
+                        </button>
+                        {test}
+                      </div>
+                    )}
                   <small>
                     v{answer.version} · {answer.trace}{" "}
                     {answer.elapsed !== undefined && " · " + answer.elapsed + " ms"}{" "}

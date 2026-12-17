@@ -59,6 +59,7 @@ export function pageAggregate(d: Metric, map: Binding["map"]) {
   return sql<number | null>`case when ${mixed} then null else ${value} end`;
 }
 export function supportsMetric(m: Model, intent: Intent) {
+  if (intent.analysis || intent.hops) return false;
   if (
     !intent.metric ||
     intent.term ||
@@ -102,19 +103,29 @@ export function executeMetric(db: DbInstance, m: Model, plan: Binding, q: Intent
     async (tx) => {
       await tx.execute(sql`set local statement_timeout = '5s'`);
       await tx.execute(sql`set local lock_timeout = '1s'`);
-      const [all] = await tx.select(expr).from(records).innerJoin(commits, join).where(where);
+      // Fetch the summary and the groups in one pass for grouped reports.
+      const dimension = q.group ? sql<string>`coalesce(${text(map[q.group])},'未填写')` : undefined;
+      const totals = dimension
+        ? await tx
+            .select({ key: sql<string>`bucket.group_key`, ...expr })
+            .from(records)
+            .innerJoin(commits, join)
+            .innerJoin(sql`lateral (select ${dimension} as group_key) as bucket`, sql`true`)
+            .where(where)
+            .groupBy(sql`grouping sets ((bucket.group_key),())`)
+            .orderBy(
+              sql`grouping(bucket.group_key) desc`,
+              sql`min((${records.createdAt}::text||'/'||${records.id}))`,
+            )
+            .limit(102)
+        : [];
+      const all = dimension
+        ? totals[0]
+        : (await tx.select(expr).from(records).innerJoin(commits, join).where(where))[0];
       if (all.mixed) return stop("存在混币或缺失币种，请限定单一币种");
       const groups: NonNullable<Result["answer"]["groups"]> = [];
       if (q.group) {
-        const key = sql<string>`coalesce(${text(map[q.group])},'未填写')`;
-        const found = await tx
-          .select({ key, count: expr.count, value: expr.value })
-          .from(records)
-          .innerJoin(commits, join)
-          .where(where)
-          .groupBy(sql`1`)
-          .orderBy(sql`min((${records.createdAt}::text||'/'||${records.id}))`)
-          .limit(101);
+        const found = totals.slice(1).map(({ key, count, value }) => ({ key, count, value }));
         if (found.length > 100) return stop("分组超过 100 项，请缩小范围");
         groups.push(...found);
       }
