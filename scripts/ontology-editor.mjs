@@ -138,7 +138,7 @@ try {
   await p.locator(".on-tree>button").filter({ hasText: "合同" }).first().click();
   await p.getByTitle("移除属性").last().click();
   await click("校验");
-  await wait("引用了不存在");
+  await p.getByText("引用了不存在",{exact:false}).filter({visible:true}).first().waitFor();
   await snap("metric-block");
   await click("准备发布");
   await p.locator(".on-diff summary").filter({ hasText: "移除 · 金额" }).first().click();

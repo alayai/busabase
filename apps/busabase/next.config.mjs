@@ -127,6 +127,15 @@ const config = {
   reactStrictMode: true,
   reactCompiler: true,
   experimental: {
+    // On local Windows builds, keep one warm dev cache for the web app.
+    // Desktop and production builds would otherwise each write a second copy.
+    ...(process.platform === "win32" && !process.env.CI
+      ? {
+          turbopackFileSystemCacheForBuild: false,
+          turbopackFileSystemCacheForDev: process.env.BUSABASE_DESKTOP_DEV_SIDECAR !== "1",
+          turbopackGc: true,
+        }
+      : {}),
     ...(process.env.ONTOLOGY_LOCAL === "1" ? {cpus: 3} : {}),
     // Prevent header-based RSC responses from sharing a URL cache key with HTML.
     validateRSCRequestHeaders: true,

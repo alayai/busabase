@@ -16,7 +16,7 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { type Info, request } from "./client";
-import {InstancePicker} from "./instance-picker";
+import {InstancePicker,lookup} from "./instance-picker";
 import "./questions.css";
 
 type Props = { info: Info; draft: Model; locked: boolean; change: (m: Model) => void };
@@ -415,6 +415,29 @@ function FusionInfo({data}:{data:NonNullable<Answer["fusion"]>}){
    {data.conflicts.map((x,i)=><p key={i} role="alert">{x.object} · {x.fields.join("、")} 存在冲突 · {names(x.sources)}</p>)}
  </div>
 }
+function RecordDetails({info,record}:{info:Info;record:{id:string;head:string;label:string}}){
+ const [details,setDetails]=useState<{label:string;value:string}[]>();
+ const [failure,warn]=useState(false);
+ const [expanded,expand]=useState(false);
+ useEffect(()=>{
+   setDetails(undefined);warn(false);
+   if(!expanded)return;
+   const ac=new AbortController();
+   const model=info.history.find(v=>v.version===info.model.active)?.body;
+   lookup(info,[record.id],ac.signal).then(([row])=>{
+     if(ac.signal.aborted)return;
+     const owner=model?.concepts.find(c=>c.id===row?.concept);
+     if(!row||row.head!==record.head||!owner||!model){warn(true);return}
+     setDetails(propsOf(model,owner).map(p=>({label:p.label,value:String(row.values[p.id]??"未填写")})));
+   }).catch(()=>{if(!ac.signal.aborted)warn(true)});
+   return ()=>ac.abort();
+ },[expanded,info,record.id,record.head]);
+ return <details onToggle={e=>expand(e.currentTarget.open)}>
+   <summary>核对记录 · {record.label}</summary>
+   {failure?<p role="alert">记录、版本或访问权限已变化，请重新查询。</p>:
+     details?details.map(p=><p key={p.label} style={{overflowWrap:"anywhere"}}>{p.label} · {p.value}</p>):<p>正在核对当前记录…</p>}
+ </details>;
+}
 export function Questions(props: Props) {
   const { info } = props,
     { id, active } = info.model,
@@ -761,10 +784,12 @@ export function Questions(props: Props) {
                     <details open>
                       <summary>参与记录 · {answer.count}</summary>
                       {answer.records.map((r) => (
-                        <p key={r.id}>
+                        <div key={r.id}>
                           {r.label}　<small>{r.head}</small>
                           {answer.origins?.[r.id]&&<small> · {answer.origins[r.id].map(id=>id==="workspace"?"工作区":answer.fusion?.sources.find(s=>s.id===id)?.name).join("、")}</small>}
-                        </p>
+                          {(!answer.fusion||answer.origins?.[r.id]?.includes("workspace"))&&
+                            <RecordDetails key={answer.trace+r.id} info={info} record={r}/>}
+                        </div>
                       ))}
                     </details>
                   ) : null}

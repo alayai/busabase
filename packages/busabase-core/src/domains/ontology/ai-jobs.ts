@@ -25,6 +25,7 @@ function summary(job: Job) {
     state: job.state,
     stage: job.checkpoint,
     attempt: job.attempt,
+    reclaimable:job.state==="running"&&!!job.until&&job.until.getTime()<Date.now(),
     revision: job.version,
     createdAt: job.createdAt,
     error: job.outcome.error,

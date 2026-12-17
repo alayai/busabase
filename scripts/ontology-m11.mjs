@@ -470,9 +470,61 @@ try {
     .first()
     .waitFor();
   assert.ok(await button("生成 AI 建模建议").isDisabled());
+  if (!trial) await page.getByLabel(/后台生成 ·/).check();
   await page.getByLabel(/确认将需求/).check();
   await snap("03-context");
-  const preview = await click("ai-preview", button("生成 AI 建模建议"));
+  let preview;
+  if (trial) preview = await click("ai-preview", button("生成 AI 建模建议"));
+  else {
+    const start = Date.now();
+    // Simulate a catalog revision between queueing and the worker read.
+    let driftNext = true;
+    await page.route("**/api/ontology", async (route) => {
+      const req = route.request();
+      if (req.method() === "POST" && req.postDataJSON().action === "ai-step" && driftNext) {
+        driftNext = false;
+        catalogVersion = 2;
+        try {
+          const response = await route.fetch();
+          await route.fulfill({ response });
+        } finally {
+          catalogVersion = 1;
+        }
+      } else await route.continue();
+    });
+    const queue = await click("ai-queue", button("提交后台建模任务"));
+    await page.getByText("后台建模任务", { exact: true }).waitFor();
+    await button("重试建模").waitFor({ timeout: 60000 });
+    const interrupted = (await call("ai-jobs")).find((j) => j.id === queue.id);
+    assert.equal(interrupted.state, "failed");
+    assert.equal(interrupted.error, "SOURCE_CHANGED");
+    assert.equal((await call("get")).model.draft.concepts.length, 0);
+    await page.unroute("**/api/ontology");
+    await page.reload();
+    await page.getByRole("heading", { name: "建模建议", exact: true }).waitFor();
+    await click("ai-retry", button("重试建模"));
+    await button("查看建模结果").waitFor({ timeout: 165000 });
+    const jobs = await call("ai-jobs");
+    assert.equal(jobs.filter((j) => j.id === queue.id && j.state === "done").length, 1);
+    assert.equal(jobs.length, 1);
+    assert.equal(jobs[0].attempt, 2);
+    await snap("17-task");
+    preview = await click("ai-result", button("查看建模结果"));
+    const cancel = await call("ai-queue", {
+      key: randomUUID(),
+      revision: 1,
+      goal: "只需物料和质量问题",
+      source: auto,
+      consent: true,
+    });
+    assert.equal((await call("ai-cancel", { job: cancel.id })).state, "cancelled");
+    assert.equal((await call("ai-step", { job: cancel.id })).state, "cancelled");
+    pass("M13 来源变化时不生成草稿，恢复来源后同一任务重试成功，已取消的任务不会执行");
+    pass("M13 Edge 一次提交、刷新恢复任务和复核结果", {
+      attempts: jobs[0].attempt,
+      ms: Date.now() - start,
+    });
+  }
   const { model: body, ai } = preview.report;
   assert.equal(ai.provider, "Ollama");
   assert.equal(ai.catalog.kind, "auto");
@@ -551,7 +603,15 @@ try {
     catalogDigest: ai.catalog.digest,
     documentDigest: ai.documents[0].digest,
   });
-  const { revision } = await call("provision", { revision: saved.revision });
+  await page.locator(".on-workflow summary").click();
+  await button(/核实数据映射/).click();
+  await page.reload();
+  await page.getByRole("heading", { name: "数据映射", exact: true }).waitFor();
+  const { revision } = await click("provision", button("生成表与关系"));
+  assert.equal(revision, saved.revision + 1);
+  await page.getByText(/已回读 Base 表和字段标识/).waitFor();
+  assert.deepEqual((await click("check", button("检查数据"))).issues, []);
+  pass("M13 映射步骤刷新恢复、实际建表和校验");
   const mapName = "映射验收" + randomUUID().slice(0, 7);
   const mapDraft = {
     concepts: [
@@ -1021,6 +1081,13 @@ try {
     assert.equal(filtered.plan.group, keys[1].id);
     const second = await click("query-execute", button("执行计划"));
     assert.equal(second.value, 80);
+    await page
+      .getByText(/核对记录 · 采购明细/)
+      .first()
+      .click();
+    await page.getByText("金额 · 80", { exact: true }).waitFor();
+    await snap("18-record");
+    pass("M13 Edge 追问到业务记录原值和版本核对");
     await page.getByText(/执行回执 · v2/).click();
     await snap("16-follow");
     pass("Edge 连续追问分组和筛选复用已验签的范围", {
@@ -1063,6 +1130,129 @@ try {
       engine: sum.engine,
       versions: [1, 2],
     });
+  }
+  if (!trial) {
+    const cases = [
+      {
+        name: "库存",
+        object: "库存明细",
+        metric: "可用库存",
+        field: "可用数量",
+        values: [35, 15],
+        expected: 50,
+        fn: "sum",
+      },
+      {
+        name: "维保",
+        object: "维保工单",
+        metric: "平均维修工时",
+        field: "工时",
+        values: [2, 4],
+        expected: 3,
+        fn: "avg",
+      },
+    ];
+    for (const scenario of cases) {
+      const start = Date.now();
+      const { name, object, metric, field, values, expected, fn } = scenario;
+      const title = name + "验收 " + randomUUID().slice(0, 8);
+      const item = await call("create", {
+        name: title,
+        draft: {
+          concepts: [
+            {
+              id: "entry",
+              label: object,
+              props: [
+                { id: "code", label: "编号", kind: "text", key: true, required: true },
+                { id: "quantity", label: field, kind: "number", key: false, required: true },
+              ],
+            },
+          ],
+          relations: [],
+          measures: [
+            {
+              id: "value",
+              label: metric,
+              concept: "entry",
+              field: "quantity",
+              fn,
+              unit: fn === "avg" ? "小时" : "件",
+            },
+          ],
+        },
+      });
+      id = item.id;
+      await page.goto(origin + "/ontology?open=" + item.namespace);
+      await page.locator(".on-workflow summary").click();
+      await button(/核实数据映射/).click();
+      await click("provision", button("生成表与关系"));
+      await page.getByText(/已回读 Base/).waitFor();
+      assert.deepEqual((await click("check", button("检查数据"))).issues, []);
+      await button("审阅与版本").click();
+      await click("submit", button("提交审阅"));
+      await click("publish", button("确认并发布"));
+      await page.getByText("v1 已发布", { exact: true }).first().waitFor();
+      const publishedAt = Date.now();
+      for (const [i, quantity] of values.entries())
+        await call("write", { concept: "entry", version: 1, values: { code: "R" + i, quantity } });
+      await page.goto(origin + "/ontology");
+      await page.getByPlaceholder("搜索本体").fill(title);
+      await button("进入问答").click();
+      await page.getByLabel("业务问题").fill(metric);
+      const mobile = name === "库存";
+      if (mobile) await page.setViewportSize({ width: 390, height: 844 });
+      const plan = await click("query-plan", button("生成计划"));
+      assert.equal(plan.plan.metric, "value");
+      const result = await click("query-execute", button("执行计划"));
+      assert.equal(result.value, expected);
+      assert.equal(result.count, 2);
+      await page
+        .getByText(/核对记录 ·/)
+        .first()
+        .click();
+      await page
+        .getByText(new RegExp(field + " · "))
+        .first()
+        .waitFor();
+      if (mobile)
+        assert.ok(
+          await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
+          "inventory mobile overflow",
+        );
+      await snap(mobile ? "19-inventory" : "20-maintenance");
+      await page.setViewportSize({ width: 1460, height: 945 });
+      const before = await call("get");
+      const edited = structuredClone(before.model.draft);
+      edited.concepts[0].description = "修订后的说明";
+      const updated = await call("save", { revision: before.model.revision, draft: edited });
+      const pending = await call("submit", { revision: updated.revision });
+      await call("publish", { revision: updated.revision, cr: pending.cr });
+      await page.reload();
+      await page.getByLabel("业务问题").waitFor();
+      await button("审阅与版本").click();
+      const restore = page
+        .locator(".on-version")
+        .filter({ hasText: /v1\s/ })
+        .getByRole("button", { name: "恢复为草稿" });
+      await click("restore", restore);
+      const restored = await call("get");
+      assert.equal(restored.model.active, 2);
+      assert.equal(restored.model.restoredFrom, 1);
+      assert.equal(
+        restored.model.draft.concepts[0].description,
+        before.model.draft.concepts[0].description,
+      );
+      assert.equal((await call("query-ask", { question: metric })).value, expected);
+      pass("M13 " + name + "建表、校验、发布、业务查询、记录明细和版本恢复", {
+        metric,
+        value: expected,
+        mobile,
+        publicationMs: publishedAt - start,
+        queryAndRestoreMs: Date.now() - publishedAt,
+      });
+    }
+    assert.deepEqual(errors, []);
   }
   report.finished = new Date();
   pass("completed");

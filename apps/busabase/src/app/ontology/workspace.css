@@ -26,6 +26,13 @@
 .on-workflow button {background:white;border:1px solid var(--line);}
 .on-workflow button[aria-current="step"] {background:var(--tint);color:var(--accent);}
 .on-workflow button small {color:var(--muted);}
+.on-app .on-workflow p {margin:6px 0;color:var(--muted);overflow-wrap:anywhere;}
+.on-app .on-workflow button:disabled:not([aria-current]) {opacity:.6;}
+@media(max-width:700px){
+ .on-app .on-workflow > div {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));}
+ .on-app .on-workflow button {white-space:normal;height:auto;min-height:42px;}
+ .on-app .on-list {flex-wrap:wrap;}
+}
 .on-app h1,
 .on-app h2,
 .on-app h3,

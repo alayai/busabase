@@ -306,6 +306,44 @@ try {
     await c.call(action, model, 403);
   await b.call("ai-preview", model, 403);
   assert.deepEqual(await b.call("ai-history",model),[]);
+  if(process.env.ONTOLOGY_M13_QA==="1"){
+    const startedAt=Date.now();
+    const sample=await a.call("create",{name:"库存审批 "+id});
+    const target={id:sample.id};
+    const document=await a.call("doc-create",{...target,name:"库存规范",data:"库存明细按库存编号唯一标识。库存明细数量必填。指标库存总量定义为库存明细数量的合计。"});
+    const ref=await a.call("source-add",{...target,name:"库存规范",config:{kind:"doc",doc:document.doc}});
+    const evidence=await a.call("ai-context",{...target,evidence:{source:ref.source,start:0}});
+    const generated=await a.call("ai-preview",{...target,revision:1,consent:true,goal:"只建立库存明细一个对象，库存编号为文本业务键，数量为必填数值属性。指标库存总量对数量求和。没有关系。",documents:[{source:ref.source,start:0,fingerprint:evidence.fingerprint}]});
+    const object=generated.report.model.concepts.find(o=>o.label==="库存明细");
+    const key=object.props.find(p=>p.key);
+    const qty=object.props.find(p=>p.label==="数量");
+    assert.equal(qty.kind,"number");
+    const accepted=await a.call("import-apply",{...target,revision:1,run:generated.run,selected:generated.changes.filter(d=>d.state==="add").map(d=>d.path)});
+    const bound=await a.call("provision",{...target,revision:accepted.revision});
+    const review=await a.call("submit",{...target,revision:bound.revision});
+    await a.call("publish",{...target,revision:bound.revision,cr:review.cr},403);
+    await b.p.goto(origin+"/ontology?node="+sample.id);
+    await b.p.getByText("AI 建模依据与采纳记录",{exact:true}).click();
+    await b.p.getByRole("button",{name:"回查建模原文",exact:true}).click();
+    await b.p.locator(".oi-quote").filter({hasText:"库存明细数量必填"}).waitFor();
+    b.p.once("dialog",dialog=>dialog.accept());
+    await b.p.getByRole("button",{name:"确认并发布",exact:true}).click();
+    await b.p.getByText("v1 已发布",{exact:true}).first().waitFor();
+    const history=await b.call("ai-history",{...target,version:1});
+    assert.equal(history[0].run,generated.run);
+    assert.equal((await b.call("get",target)).history[0].reviewer,reviewer.id);
+    await a.call("write",{...target,version:1,concept:object.id,values:{[key.id]:"K01",[qty.id]:12}});
+    await c.p.goto(origin+"/ontology?open="+sample.namespace+"&questions=1");
+    await c.p.getByLabel("业务问题").fill("库存总量");
+    await c.p.getByRole("button",{name:"生成计划",exact:true}).click();
+    await c.p.getByRole("button",{name:"执行计划",exact:true}).click();
+    await c.p.locator(".oq-value").filter({hasText:"12"}).waitFor();
+    await c.p.getByText(/核对记录 · 库存明细/).first().click();
+    await c.p.getByText("数量 · 12",{exact:true}).waitFor();
+    await c.call("ai-history",{...target,version:1},403);
+    await c.p.screenshot({path:out+"m13-reader.png",fullPage:true});
+    pass("M13 team inventory, blank draft, approved document input to Ollama, separate reviewer readback and publish, reader query and record check = 12 in "+(Date.now()-startedAt)+"ms");
+  }
   const asset = await a.call("file", {
     ...model,
     name: "trace.txt",

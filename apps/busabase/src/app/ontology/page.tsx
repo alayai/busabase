@@ -197,28 +197,46 @@ function Workspace({ account }: { account?: Account }) {
         );
         if (found) {
           await reload(found.id, true);
-          if(url.searchParams.has("discovery")&&editor)setTab(6);
+          const step=url.searchParams.get("step");
+          if(step!==null&&/^[0-7]$/.test(step)&&canVisit(Number(step)))setTab(Number(step));
+          else if(url.searchParams.has("discovery")&&editor)setTab(6);
           else if(url.searchParams.has("questions")&&(editor||reviewer||permitted("reader")||permitted("record")))setTab(7);
           else if (url.searchParams.has("node"))
-            setTab(
-              url.searchParams.has("evidence") ? 5 : 2,
-            );
+            setTab(url.searchParams.has("evidence")&&canVisit(5)?5:canVisit(2)?2:canVisit(7)?7:0);
         }
       }
     });
   }, []);
+  function canVisit(i:number){
+    if([1,2].includes(i))return editor||reviewer;
+    if(i===6)return editor||permitted("source")||permitted("export");
+    if(i===5)return editor||reviewer||permitted("source");
+    if(i===7)return editor||reviewer||permitted("reader")||permitted("record");
+    return true;
+  }
+  useEffect(()=>{
+    if(!model||loading)return;
+    const url=new URL(location.href);
+    if(!url.searchParams.has("open")&&!url.searchParams.has("node"))return;
+    for(const key of ["discovery","questions","evidence"])url.searchParams.delete(key);
+    if(tab===6)url.searchParams.set("discovery","1");
+    if(tab===7)url.searchParams.set("questions","1");
+    url.searchParams.set("step",String(tab));
+    history.replaceState(null,"",url);
+  },[model?.id,tab,loading]);
   useEffect(() => {
     if (model && !locked && draftKey) {
       if (dirty) sessionStorage.setItem(draftKey, JSON.stringify(m));
       else sessionStorage.removeItem(draftKey);
     }
   }, [m, draftKey, dirty, locked, model]);
-  function open(id?: string) {
+  function open(id?: string,step=0) {
     if (model && dirty && !confirm("草稿仅保存在此标签页，仍要离开？")) return;
     execute(async () => {
       await reload(id, true);
       const slug = list.find((x) => x.id === id)?.slug;
       history.replaceState(null, "", slug ? "/ontology?open=" + slug : "/ontology");
+      if(id&&canVisit(step))setTab(step);
     });
   }
   function change(next: Model) {
@@ -357,13 +375,7 @@ function Workspace({ account }: { account?: Account }) {
         <div className="on-nav">
           <nav>
             {tabs.map((t, i) => {
-              if (
-                !editor &&
-                !reviewer &&
-                ([1, 2].includes(i) ||
-                  ([5, 6].includes(i) && !permitted("source") && !permitted("export")))
-              )
-                return null;
+              if(!canVisit(i))return null;
               const Icon = icons[i];
               return (
                 <button
@@ -431,7 +443,9 @@ function Workspace({ account }: { account?: Account }) {
           )}
         </div>
       )}
-      {info&&model&&(editor||reviewer)&&[1,2,5,6,7].includes(tab)&&<WorkflowGuide key={model.id} draft={m} published={model.active} pending={locked} dirty={dirty} tab={tab} select={setTab} editor={editor}/>}
+      {info&&model&&(editor||reviewer)&&<WorkflowGuide key={model.id} draft={m} published={model.active}
+        changed={info.draftDigest!==info.activeDigest} pending={locked} dirty={dirty} tab={tab} select={setTab}
+        editor={editor} reviewer={reviewer} team={!!account} issues={issues.length}/>}
       {(error || msg || busy) && (
         <div role="status" className={error ? "on-alert" : "on-toast"}>
           {busy ? "正在处理…" : error || msg}
@@ -568,6 +582,10 @@ function Workspace({ account }: { account?: Account }) {
                     </small>
                   </div>
                   <div className="on-spacer" />
+                  {!archived&&(editor||reviewer||x.active>0&&canVisit(7))&&
+                    <button type="button" onClick={()=>open(x.id,x.pending&&(editor||reviewer)?2:x.active&&canVisit(7)?7:editor?6:2)}>
+                      {x.pending&&(editor||reviewer)?"查看审阅":x.active?"进入问答":editor?"开始建模":"查看草稿"}
+                    </button>}
                   {archived ? (
                     <button
                       type="button"
@@ -675,7 +693,7 @@ function Workspace({ account }: { account?: Account }) {
               counts={previewCounts}
               sources={info.sources}
               change={change}
-              locked={locked || busy}
+              locked={locked || busy || !editor}
               check={check}
               provision={() => {
                 if (
@@ -843,6 +861,7 @@ function Workspace({ account }: { account?: Account }) {
                         </button>
                         <button
                           type="button"
+                            disabled={!reviewer||busy}
                           onClick={() => {
                             const text = prompt("退回原因");
                             if (text) run("reject", { cr: model.pending, message: text });
@@ -852,6 +871,7 @@ function Workspace({ account }: { account?: Account }) {
                         </button>
                         <button
                           type="button"
+                            disabled={!editor||busy}
                           onClick={() => run("withdraw", { cr: model.pending })}
                         >
                           撤回
@@ -872,7 +892,7 @@ function Workspace({ account }: { account?: Account }) {
                         type="button"
                         disabled={
                           busy ||
-                          (!diff.length && !model.restoredFrom) ||
+                          !editor || (!diff.length && !model.restoredFrom) ||
                           !!compare ||
                           !!rightVersion
                         }
@@ -931,7 +951,7 @@ function Workspace({ account }: { account?: Account }) {
                       <AiHistory key={model.id+"-"+v.version} id={model.id} version={v.version}/>
                       <button
                         type="button"
-                        disabled={locked || busy}
+                        disabled={locked || busy || !reviewer}
                         onClick={() => {
                           if (confirm("用 v" + v.version + " 覆盖当前草稿？"))
                             run("restore", { version: v.version });
@@ -980,11 +1000,12 @@ function Workspace({ account }: { account?: Account }) {
               info={info}
               draft={m}
               change={change}
-              locked={locked || busy}
+              locked={locked || busy || !editor}
             />
           )}
           {(tab === 5 || tab === 6) && (
             <Integrations
+              modeler={editor}
               canExport={canExport}
               key={model.id + "-" + tab + "-" + model.revision}
               discovery={tab === 6}

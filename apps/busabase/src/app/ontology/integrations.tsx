@@ -64,7 +64,7 @@ type Run = {
   locks: string[];
   ignored: string[];
 };
-type Props = { info: Info; discovery: boolean; reload: (message?:string) => Promise<void>; dirty: boolean; canExport:boolean };
+type Props = { info: Info; discovery: boolean; reload: (message?:string) => Promise<void>; dirty: boolean; canExport:boolean;modeler:boolean };
 type Shared = Props & {
   data: Sources;
   refresh: () => Promise<void>;
@@ -192,7 +192,7 @@ export function Integrations(props: Props) {
           <aside>
             <SourcePanel {...common} />
           </aside>
-          <div>{props.discovery ? <Discovery {...common} /> : <Knowledge {...common} />}</div>
+          <div>{props.discovery ? props.modeler?<Discovery {...common} />:<p>当前角色仅可管理授权范围内的来源或导出。生成建议需要建模权限。</p> : <Knowledge {...common} />}</div>
         </div>
       )}
     </section>
@@ -930,9 +930,10 @@ function describeValue(v: unknown, model: Proposal["model"]) {
     return (node.abstract ? "抽象类型" : "对象") + (node.base ? " · 已绑定" : " · 待绑定");
   return "字段映射 " + Object.keys(node).length + " 项";
 }
-type ModelTask={id:string;state:string;revision:number;stage:number;attempt:number;createdAt:string;error?:string};
+type ModelTask={id:string;state:string;revision:number;stage:number;attempt:number;createdAt:string;error?:string;reclaimable?:boolean};
 function ModelTasks({id,revision,refresh,open,perform}:{id:string;revision:number;refresh:number;open:(r:Run)=>void;perform:Shared["perform"]}){
   const [jobs,set]=useState<ModelTask[]>([]);
+  const [failure,warn]=useState(false);
   const [reload,bump]=useState(0);
   useEffect(()=>{
     let disposed=false;
@@ -942,19 +943,21 @@ function ModelTasks({id,revision,refresh,open,perform}:{id:string;revision:numbe
       try{
         const tasks=await request<ModelTask[]>("ai-jobs",{id});
         if(disposed)return;
+        warn(false);
         set(tasks);
         const pending=tasks.find(t=>["running","queued"].includes(t.state));
         if(!pending)return;
-        if(!advancing&&pending.state==="queued"){
+        if(!advancing&&(pending.state==="queued"||pending.reclaimable)){
           advancing=true;
           void request("ai-step",{id,job:pending.id}).catch(()=>{}).finally(()=>{advancing=false});
         }
         timer=setTimeout(poll,1200);
-      }catch{if(!disposed)set([])}
+      }catch{if(!disposed)warn(true)}
     }
     void poll();
     return ()=>{disposed=true;clearTimeout(timer)};
   },[id,refresh,reload]);
+  if(failure)return <div role="alert">无法读取建模任务，请核对权限或连接。<button type="button" onClick={()=>bump(v=>v+1)}>重新加载任务</button></div>;
   if(!jobs.length)return null;
   return <div className="on-card"><h3>后台建模任务</h3>
     {jobs.map(t=>{
@@ -966,8 +969,8 @@ function ModelTasks({id,revision,refresh,open,perform}:{id:string;revision:numbe
       });
       return <div className="on-line" key={t.id}>
         <small>{new Date(t.createdAt).toLocaleString()} · 修订 {t.revision}</small>
-        <span>{t.state==="running"?(t.stage===2?"语义复核中":"生成模型中"):title(t.state)}</span>
-        {active&&<button type="button" onClick={()=>act("ai-cancel")}>取消建模</button>}
+        <span role="status">{t.state==="running"?(t.stage===2?"语义复核中":"生成模型中"):title(t.state)} · 已尝试 {t.attempt} 次</span>
+        {(active||t.state==="failed")&&<button type="button" onClick={()=>act("ai-cancel")}>取消建模</button>}
         {t.error&&<small>{explain(t.error)}</small>}
         {t.state==="failed"&&t.revision===revision&&<button type="button" onClick={()=>act("ai-retry")}>重试建模</button>}
         {t.state==="done"&&t.revision===revision&&<button type="button" onClick={()=>act("ai-result")}>查看建模结果</button>}
@@ -1007,6 +1010,7 @@ function Discovery({ info, dirty, perform, reload, busy, data,notice }: Shared) 
     perform(async () => {
       if(ai&&queued){
         await request("ai-queue",{id,revision,key:crypto.randomUUID(),...input,...(source==="base"?{bases}:source==="none"?{}:{source})});
+        enableAi(false);pair("");choose("base");setBases([]);
         updateTasks(n=>n+1);
         notice("已提交后台任务。生成完成后请查看结果并选择采纳项。");
         return;
@@ -1046,6 +1050,7 @@ function Discovery({ info, dirty, perform, reload, busy, data,notice }: Shared) 
         !preview && (
           <fieldset disabled={busy} className="on-card">
             <h3>选择建模依据</h3>
+            <p>可用目录 {remote.length} 个 · WeKnora 来源 {libraries.length} 个 · {data.aiModel?"本机 Ollama "+data.aiModel:"未启用本机模型"}</p>
             {!ai&&catalogs.length===1&&libraries.length===1&&data.aiModel&&
               <div className="wk-engine">
                 <strong>协同建模</strong>
